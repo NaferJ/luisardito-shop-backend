@@ -1,0 +1,8 @@
+[Unit]
+Description=Refresh Cloudflare IP ranges for ufw and nginx realip
+After=network-online.target ufw.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/update-cloudflare-ranges

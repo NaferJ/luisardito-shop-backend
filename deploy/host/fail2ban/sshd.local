@@ -1,0 +1,10 @@
+# Managed by deploy/provision-server.sh — do not edit on the host.
+# SSH jail: systemd journal backend, brute-force limits tuned for a
+# key-only host. Bans are short (1h) because fail2ban is a safety net,
+# not the primary control (key-only auth + ufw rate limiting are).
+[sshd]
+enabled = true
+backend = systemd
+maxretry = 5
+findtime = 10m
+bantime = 1h
