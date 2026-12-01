@@ -9,6 +9,14 @@ on:
         description: "Existing image tag (commit SHA) to redeploy; leave empty to build the selected ref"
         required: false
         type: string
+      stage:
+        description: "data-only writes .env and starts only db+redis so a dump can be restored before the API starts; pass image_tag to skip the build"
+        required: false
+        type: choice
+        options:
+          - full
+          - data-only
+        default: full
 
 permissions:
   contents: read
@@ -102,11 +110,13 @@ jobs:
         working-directory: ${{ runner.temp }}/digests
         run: |
           if [ "${{ github.ref }}" = "refs/heads/main" ]; then
+            # shellcheck disable=SC2046
             docker buildx imagetools create \
               -t "${{ env.IMAGE }}:${{ github.sha }}" \
               -t "${{ env.IMAGE }}:main" \
               $(printf '${{ env.IMAGE }}@sha256:%s ' *)
           else
+            # shellcheck disable=SC2046
             docker buildx imagetools create \
               -t "${{ env.IMAGE }}:${{ github.sha }}" \
               $(printf '${{ env.IMAGE }}@sha256:%s ' *)
@@ -281,12 +291,15 @@ jobs:
 
       - name: Deploy with Docker Compose (production)
         uses: appleboy/ssh-action@7eaf76671a0d7eec5d98ee897acda4f968735a17 # v1.2.0
+        env:
+          STAGE: ${{ inputs.stage || 'full' }}
         with:
           host: ${{ secrets.PROD_SSH_HOST }}
           username: ${{ secrets.PROD_SSH_USER }}
           key: ${{ secrets.PROD_SSH_KEY }}
           passphrase: ${{ secrets.PROD_SSH_PASSPHRASE }}
           port: ${{ secrets.PROD_SSH_PORT }}
+          envs: STAGE
           script: |
             set -e
             APP_DIR="$HOME/apps/luisardito-shop-backend"
@@ -305,6 +318,14 @@ jobs:
 
             # Copy .env to project directory for docker-compose to resolve it
             cp $HOME/.env.backend.production .env
+
+            # data-only: bring up just the data services so a dump can be
+            # restored before the API starts (rebuild window flow)
+            if [ "$STAGE" = "data-only" ]; then
+              docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --no-build --wait --wait-timeout 180 db redis
+              docker compose -f docker-compose.yml -f docker-compose.prod.yml ps
+              exit 0
+            fi
 
             # Remove possible conflicting containers by name to avoid name conflicts
             for c in luisardito-mysql luisardito-backend; do

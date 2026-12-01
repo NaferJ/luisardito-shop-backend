@@ -1,0 +1,5 @@
+# Local unattended-upgrades overrides (deployed by provision-server.sh).
+# Origins come from the distro default (security pocket + ESM); this file
+# only adds the automatic reboot window.
+Unattended-Upgrade::Automatic-Reboot "true";
+Unattended-Upgrade::Automatic-Reboot-Time "09:30";
