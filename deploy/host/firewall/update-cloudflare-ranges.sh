@@ -24,8 +24,8 @@ tmpdir=$(mktemp -d)
 trap 'rm -rf "$tmpdir"' EXIT
 
 log "fetching Cloudflare ranges"
-curl -fsSL --max-time 30 "$V4_URL" -o "$tmpdir/ips-v4" || die "failed to fetch $V4_URL"
-curl -fsSL --max-time 30 "$V6_URL" -o "$tmpdir/ips-v6" || die "failed to fetch $V6_URL"
+curl -fsSL --proto '=https' --tlsv1.2 --max-time 30 "$V4_URL" -o "$tmpdir/ips-v4" || die "failed to fetch $V4_URL"
+curl -fsSL --proto '=https' --tlsv1.2 --max-time 30 "$V6_URL" -o "$tmpdir/ips-v6" || die "failed to fetch $V6_URL"
 
 # Validate every line as a CIDR of the right family before touching anything.
 python3 - "$tmpdir/ips-v4" 4 <<'PY' || die "invalid IPv4 range list"

@@ -84,7 +84,7 @@ sync_file() {
   return 0
 }
 
-user_home() { getent passwd "$1" | cut -d: -f6; }
+user_home() { local name=$1; getent passwd "$name" | cut -d: -f6; }
 
 # ---------------------------------------------------------------------------
 # lock-bootstrap stage (standalone mode)
@@ -341,7 +341,7 @@ stage_docker() {
   log "stage docker: official repo + daemon.json"
 
   install -m 0755 -d /etc/apt/keyrings
-  curl -fsSL https://download.docker.com/linux/ubuntu/gpg -o /etc/apt/keyrings/docker.asc
+  curl -fsSL --proto '=https' --tlsv1.2 https://download.docker.com/linux/ubuntu/gpg -o /etc/apt/keyrings/docker.asc
   chmod 0644 /etc/apt/keyrings/docker.asc
 
   local arch codename
