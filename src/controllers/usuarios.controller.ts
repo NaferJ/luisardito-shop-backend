@@ -202,6 +202,7 @@ const listarUsuarios = asyncHandler(async (req: Request, res: Response) => {
       attributes: [
         "id",
         "nickname",
+        "email",
         "puntos",
         "rol_id",
         "user_id_ext",

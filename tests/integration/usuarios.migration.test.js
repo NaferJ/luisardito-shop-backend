@@ -155,6 +155,7 @@ describe("usuarios.controller migration characterization", () => {
           toJSON: () => ({
             id: 1,
             nickname: "user1",
+            email: "user1@example.com",
             puntos: 100,
             rol_id: 1,
             user_id_ext: null,
@@ -188,7 +189,13 @@ describe("usuarios.controller migration characterization", () => {
       expect(Array.isArray(res.body)).toBe(true);
       expect(res.body).toHaveLength(1);
       expect(res.body[0].id).toBe(1);
+      expect(res.body[0].email).toBe("user1@example.com");
       expect(res.body[0].display_name).toBe("user1");
+      expect(Usuario.findAll).toHaveBeenCalledWith(
+        expect.objectContaining({
+          attributes: expect.arrayContaining(["email"]),
+        })
+      );
       expect(next).not.toHaveBeenCalled();
     });
   });
