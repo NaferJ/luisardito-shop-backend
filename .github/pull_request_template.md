@@ -1,9 +1,10 @@
 ## Issue
 
-<!-- Link the issue this PR closes. This auto-closes the issue on merge
-     and moves the project board card to Done. -->
+<!-- Reference the Linear issue, e.g. NAF-24. The branch name embeds the lowercase
+     issue id, which links this PR to the ticket and drives the automatic status
+     transitions. Do not use Closes #NN — GitHub issues are external intake only. -->
 
-Closes #
+NAF-
 
 ## What
 
