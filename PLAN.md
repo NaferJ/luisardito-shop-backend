@@ -3,10 +3,10 @@
 Living document for multi-session work. Any session (human or agent) must be able to resume from this file alone.
 Update checkboxes and the Session Log as work completes. Keep it short — decisions and state, not history.
 
-**Repos involved**
+**Repos in the [luisardito project](https://linear.app/naferj/project/luisardito-b169b6e6337e)**
 
-- Backend: `luisardito-shop-backend` (this repo) — board https://github.com/users/NaferJ/projects/13
-- Frontend: `luisardito-frontend` (Next.js 16 App Router, Vercel) — board https://github.com/users/NaferJ/projects/12
+- Backend: `luisardito-shop-backend` (this repo)
+- Frontend: `luisardito-frontend` (Next.js 16 App Router, Vercel)
 
 **Main issue**: backend [#83](https://github.com/NaferJ/luisardito-shop-backend/issues/83) — Comunidad API (posts, comments, votes). This plan extends it: likes-only, media, moderation, views.
 
