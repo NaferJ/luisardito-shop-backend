@@ -72,108 +72,29 @@ Development overrides live in `docker-compose.override.yml` (hot reload, publish
 - **CI (`ci.yml`)** — Triggers on pushes to `dev` and PRs to `dev` or `main`. Runs on GitHub-hosted runners (`ubuntu-latest`).
 - **Production CD (`prod-cd.yml`)** — Triggers on pushes to `main` and `workflow_dispatch`. Builds multi-arch (amd64 + arm64) images on GitHub-hosted runners, publishes them to GHCR, and deploys over SSH. `workflow_dispatch` with `image_tag` redeploys an existing image tag.
 
-## Project Board
+## Issue tracking (Linear)
 
-The backlog is tracked on the GitHub Projects board: https://github.com/users/NaferJ/projects/13
+The backlog lives in Linear — workspace `NaferJ`, team key `NAF`, project `luisardito`. Issues are created in Linear only, never on GitHub. Follow the global workflow in the user's `AGENTS.md` ("Issue tracking (Linear)") and the `new-issue` skill.
 
-### Fields
-
-- **Status** — Todo / In Progress / In Review / Done
-- **Priority** — High / Medium / Low
-
-Sprint and category are tracked via labels (`feature`, `tooling`, etc.) instead of board fields.
-
-### Workflow
-
-Cards move through the following statuses:
-
-1. **Todo** — Issue created and added to the board, not yet started.
-2. **In Progress** — Actively being coded (branch checked out, work underway).
-3. **In Review** — PR is open and awaiting review/merge.
-4. **Done** — PR merged. PRs that include `Closes #NN` in their description auto-close the referenced issue and move the board card to Done.
-
-### gh CLI commands
-
-Common operations for working with the board:
-
-- View the board:
-  `gh project item-list 13 --owner NaferJ`
-- Create an issue:
-  `gh issue create --repo NaferJ/luisardito-shop-backend --title "..." --body "..."`
-- Add an issue to the board:
-  `gh project item-add 13 --owner NaferJ --url <issue-url>`
-
-### Labels
-
-Apply labels to every issue to categorize work. The repo has 13 labels total:
-
-**Custom labels (apply to every issue):**
-
-- `feature` — New feature or API endpoint
-- `ops` — Operations, infra, CI/CD, deployment
-- `content` — Content, copy, or asset task (no code changes)
-- `tooling` — Developer tooling, workflow, config, monitoring
-
-**GitHub default labels (use when applicable):**
-
-- `bug` — Something isn't working
-- `documentation` — Improvements or additions to documentation
-- `enhancement` — New feature or request (use `feature` instead for API work)
-- `good first issue` — Good for newcomers
-- `help wanted` — Extra attention is needed
-- `question` — Further information is requested
-- `duplicate` — This issue or pull request already exists
-- `invalid` — This doesn't seem right
-- `wontfix` — This will not be worked on
+- Exactly one category label per issue: `feature` `bug` `ops` `content` `tooling`. Priority uses Linear's native field. Sprints are Linear cycles — `sprint-N` labels are retired.
+- Every issue is assigned to `NaferJ` at creation — solo project, no unassigned tickets.
+- Branch names embed the lowercase issue id (e.g. `feat/naf-24-short-slug`). Opening a PR moves the ticket to In Review; merging moves it to Done automatically — no manual status updates, no `Closes #NN`. Reference `NAF-N` in PR titles/bodies.
+- PRs are assigned to `NaferJ` and carry the same category label as the linked issue.
+- The GitHub Issues tab stays enabled for external reports only — re-file those into Linear and close the original with a pointer comment.
 
 ### Milestones
 
-Milestones group issues and PRs toward a **release version** (e.g. "v1.1.0"). They are NOT the same as sprints:
+Milestones group PRs toward a **release version** (e.g. "v1.1.0"). They are NOT the same as cycles:
 
-- **Sprint** = time box ("what am I working on this cycle")
+- **Cycle** = time box ("what am I working on this cycle")
 - **Milestone** = release target ("what version does this ship in")
 
-**Only create a milestone when shipping a version with consumer-visible changes.** Tooling/ops/internal sprints get NO milestone. A milestone is created when you know which issues will ship in the next version bump; when all issues in the milestone are closed, the version is ready to release.
+Only create a milestone when shipping a version with consumer-visible changes. Tooling/ops/internal cycles get NO milestone.
 
-### Card movement rule
+### Project updates
 
-When working on an issue, the AI must:
-
-1. Move the card to **In Progress** when starting work (and tell the user)
-2. Move the card to **In Review** when a PR is opened (and tell the user)
-3. The card moves to **Done** automatically when the PR with `Closes #NN` merges
-
-Always tell the user when moving a card between statuses.
-
-### Assignment rule
-
-**Every issue must be assigned to NaferJ.** When creating an issue, always pass `--add-assignee NaferJ`. The board is a solo project — there are no unassigned cards.
-
-### PR rule
-
-**Every PR must be assigned to NaferJ** and carry at least one category label matching the linked issue (e.g. `ops`, `feature`, `tooling`). PRs never create separate board cards — the `Closes #NN` link is the single source of truth.
-
-### Status updates
-
-Status updates are high-level project health reports (not task-level updates). Add one via the project board UI (side panel -> Add update).
-
-**When to add a status update:**
-
-- A sprint starts ("Sprint 1 started, target Sep 14")
-- A sprint ends ("Sprint 1 complete, 5/6 items done")
-- The project is at risk ("Blocked on Kick API change, sprint delayed")
-- A major milestone ships ("v1.1.0 released with leaderboard subscription tiers + webhook hardening")
-
-**Cadence for solo work:** one update at sprint start + one at sprint end. Not every session.
-
-Each update has: Status (On track / At risk / Off track), start date, target date, and a brief Markdown message.
+Use Linear project updates for high-level health reports — one when a cycle starts, one when it ends, plus exceptions (at risk, major milestone shipped). Each has a health status (on track / at risk / off track) and a short Markdown message. Not every session.
 
 ### Issue templates
 
-Issue templates exist in `.github/ISSUE_TEMPLATE/`:
-
-- `feature.md` — feature requests (endpoints, services, models, migrations)
-- `content.md` — content, copy, or asset tasks
-- `tooling.md` — tooling and infrastructure tasks
-
-Use these templates when creating new issues to keep descriptions consistent.
+Templates in `.github/ISSUE_TEMPLATE/` (`feature.md`, `content.md`, `tooling.md`) remain the structural reference for a well-written issue — use them when drafting Linear issue descriptions.
