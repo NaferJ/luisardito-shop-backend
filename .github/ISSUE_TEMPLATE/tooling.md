@@ -1,7 +1,12 @@
+---
+name: Tooling request
+about: Describe a development or workflow improvement.
+---
+
 ## What
 
 <!-- What tooling or workflow change is needed? (e.g. new GitHub Action,
-     lint rule, CI tweak, dependency upgrade, project board setup, Docker
+     lint rule, CI tweak, dependency upgrade, workflow configuration, Docker
      config change, new npm script). -->
 
 ## Why

@@ -1,3 +1,8 @@
+---
+name: Content update
+about: Report a content correction or request an update.
+---
+
 ## What
 
 <!-- What content needs to be created or updated? Name the file, section,

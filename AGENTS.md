@@ -78,9 +78,9 @@ The backlog lives in Linear — workspace `NaferJ`, team key `NAF`, project `lui
 
 - Exactly one category label per issue: `feature` `bug` `ops` `content` `tooling`. Priority uses Linear's native field. Sprints are Linear cycles — `sprint-N` labels are retired.
 - Every issue is assigned to `NaferJ` at creation — solo project, no unassigned tickets.
-- Branch names embed the lowercase issue id (e.g. `feat/naf-24-short-slug`). Opening a PR moves the ticket to In Review; merging moves it to Done automatically — no manual status updates, no `Closes #NN`. Reference `NAF-N` in PR titles/bodies.
+- Branch names embed the lowercase issue id (e.g. `feat/naf-24-short-slug`). Use `prepare-pr` and write `Closes NAF-N` in the PR body for completed work or `Refs NAF-N` for partial work. Linear handles review and merge transitions.
 - PRs are assigned to `NaferJ` and carry the same category label as the linked issue.
-- The GitHub Issues tab stays enabled for external reports only — re-file those into Linear and close the original with a pointer comment.
+- The GitHub Issues tab stays enabled for external reports only — check Linear for a matching or synced ticket before filing, then close the original with a link.
 
 ### Milestones
 

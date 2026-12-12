@@ -1,3 +1,8 @@
+---
+name: Feature request
+about: Describe a feature and the problem it would solve.
+---
+
 ## What
 
 <!-- What needs to be built? Name the endpoint, service, model, or feature
@@ -7,7 +12,7 @@
 
 ## Why
 
-<!-- The motivation / user need. Link the project board, related PR, frontend
+<!-- The motivation / user need. Link the Linear issue, related PR, frontend
      consumer, or context if relevant. If this unblocks a frontend issue,
      note it here (e.g. "Unblocks luisardito-shop-frontend#NN"). -->
 
