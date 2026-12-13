@@ -116,14 +116,14 @@ These cannot be automated (they need secrets or a browser):
 Every Docker-published port on the host binds to `127.0.0.1` only; nginx is
 the sole public entrypoint (80/443 restricted to Cloudflare ranges).
 
-| Port | Service | Published by |
-| ---- | ------- | ------------ |
-| 3001 | luisardito-shop-backend API | `docker-compose.prod.yml` (`api`) |
-| 3002 | luisardito-shop-frontend | luisardito-shop-frontend repo deploy (`~/apps/luisardito-frontend`) |
-| 3307 | MySQL 8.0 (loopback only, for SSH-tunnel DB access) | `docker-compose.prod.yml` (`db`) |
-| 8090 | Beszel hub | `deploy/platform/beszel/compose.yml` |
-| 3010 | naferj-portfolio | naferj-portfolio repo deploy (`~/apps/naferj-portfolio`) |
-| 3011 | Umami analytics | `deploy/platform/umami/compose.yml` |
+| Port | Service                                             | Published by                                                        |
+| ---- | --------------------------------------------------- | ------------------------------------------------------------------- |
+| 3001 | luisardito-shop-backend API                         | `docker-compose.prod.yml` (`api`)                                   |
+| 3002 | luisardito-shop-frontend                            | luisardito-shop-frontend repo deploy (`~/apps/luisardito-frontend`) |
+| 3307 | MySQL 8.0 (loopback only, for SSH-tunnel DB access) | `docker-compose.prod.yml` (`db`)                                    |
+| 8090 | Beszel hub                                          | `deploy/platform/beszel/compose.yml`                                |
+| 3010 | naferj-portfolio                                    | naferj-portfolio repo deploy (`~/apps/naferj-portfolio`)            |
+| 3011 | Umami analytics                                     | `deploy/platform/umami/compose.yml`                                 |
 
 Redis publishes no port in production (compose network only). The dev-only
 ports in `docker-compose.override.yml` (3307/6379/3001) are for local
