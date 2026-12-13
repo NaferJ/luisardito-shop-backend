@@ -1,9 +1,14 @@
 services:
   db:
-    image: mysql:8.0
+    image: mysql:8.4
     container_name: luisardito-mysql
+    # Binlogs are only a disk cost here: backups are logical dumps, so cap
+    # retention at one week instead of the 30-day default. Root is used only
+    # through docker exec on the host; the app connects as the app user.
+    command: mysqld --binlog-expire-logs-seconds=604800
     environment:
       MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:-root}
+      MYSQL_ROOT_HOST: localhost
       MYSQL_DATABASE: luisardito_shop
       MYSQL_USER: app
       MYSQL_PASSWORD: ${MYSQL_PASSWORD:-app}
