@@ -5,6 +5,7 @@
 # Docs: https://beszel.dev/guide/getting-started
 services:
   beszel:
+    mem_limit: 128m
     image: henrygd/beszel:0.21.2
     container_name: beszel
     restart: unless-stopped
@@ -17,6 +18,7 @@ services:
       - ./beszel_socket:/beszel_socket
 
   beszel-agent:
+    mem_limit: 128m
     image: henrygd/beszel-agent:0.21.2
     container_name: beszel-agent
     restart: unless-stopped

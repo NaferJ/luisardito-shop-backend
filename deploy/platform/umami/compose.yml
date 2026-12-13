@@ -6,6 +6,7 @@
 # Docs: https://umami.is/docs
 services:
   umami:
+    mem_limit: 768m
     image: ghcr.io/umami-software/umami:3.5.1
     container_name: umami
     restart: unless-stopped
@@ -33,6 +34,7 @@ services:
       - ingress
 
   umami-db:
+    mem_limit: 256m
     image: postgres:17.12-alpine
     container_name: umami-db
     restart: unless-stopped
