@@ -1,0 +1,58 @@
+# Umami analytics + PostgreSQL, loopback only.
+# Pinned to Umami v3.5.1 (released 2026-12-02; v3 is PostgreSQL-only) and
+# postgres:17.12-alpine. The portfolio reaches the tracker and event ingest
+# through its own first-party /u/* rewrite on the ingress-net network;
+# stats.naferj.com proxies 127.0.0.1:3011 for the dashboard.
+# Docs: https://umami.is/docs
+services:
+  umami:
+    image: ghcr.io/umami-software/umami:3.5.1
+    container_name: umami
+    restart: unless-stopped
+    environment:
+      DATABASE_URL: postgresql://umami:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}@umami-db:5432/umami
+      APP_SECRET: ${APP_SECRET:?APP_SECRET is required}
+      DISABLE_TELEMETRY: "1"
+    ports:
+      - "127.0.0.1:3011:3000"
+    depends_on:
+      umami-db:
+        condition: service_healthy
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "wget -q -O /dev/null http://127.0.0.1:3000/api/heartbeat || exit 1",
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+    networks:
+      - default
+      - ingress
+
+  umami-db:
+    image: postgres:17.12-alpine
+    container_name: umami-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: umami
+      POSTGRES_USER: umami
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}
+    volumes:
+      - umami-db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U umami -d umami"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+networks:
+  ingress:
+    external: true
+    name: ingress-net
+
+volumes:
+  umami-db-data:
+    name: umami-db-data

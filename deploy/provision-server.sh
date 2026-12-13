@@ -131,7 +131,7 @@ stage_base() {
     full-upgrade
   apt-get -y install \
     unattended-upgrades fail2ban ufw nginx \
-    curl ca-certificates gnupg git jq python3 python3-systemd
+    curl ca-certificates gnupg git jq python3 python3-systemd openssl
 
   sync_file "$HOST_DIR/apt/52unattended-upgrades-local" \
             /etc/apt/apt.conf.d/52unattended-upgrades-local 0644 root:root || true
@@ -547,6 +547,26 @@ stage_nginx() {
     log "         install $cert and $key (key mode 600, owner root:root), then re-run this script"
   fi
 
+  # naferj.com vhosts use a separate Origin CA certificate for that zone.
+  local ncert=/etc/ssl/cloudflare/naferj.com/origin.pem
+  local nkey=/etc/ssl/cloudflare/naferj.com/origin.key
+  if [[ -f $ncert && -f $nkey ]]; then
+    local nkmode nkowner
+    nkmode=$(stat -c %a "$nkey"); nkowner=$(stat -c %U "$nkey")
+    [[ $nkmode == "600" && $nkowner == "root" ]] \
+      || die "$nkey must be mode 600 owned by root:root (got $nkmode $nkowner)"
+    local s name
+    for s in "$NGINX_DIR"/sites/naferj.com.conf "$NGINX_DIR"/sites/stats.naferj.com.conf; do
+      name=$(basename "$s")
+      install -m 0644 -o root -g root "$s" "/etc/nginx/sites-available/$name"
+      ln -sfn "/etc/nginx/sites-available/$name" "/etc/nginx/sites-enabled/$name"
+    done
+    log "naferj.com site configs enabled (origin certificate present)"
+  else
+    log "WARNING: naferj.com Cloudflare origin certificate not found — site configs NOT enabled"
+    log "         install $ncert and $nkey (key mode 600, owner root:root), then re-run this script"
+  fi
+
   systemctl enable nginx >/dev/null
   nginx -t || die "nginx -t failed"
   if systemctl is-active --quiet nginx; then
@@ -622,6 +642,66 @@ stage_beszel() {
 }
 
 # ---------------------------------------------------------------------------
+# stage 13 — umami analytics (loopback-only)
+# ---------------------------------------------------------------------------
+
+stage_umami() {
+  log "stage umami: analytics + postgres"
+  local home udir
+  home=$(user_home "$ADMIN_USER")
+  udir="$home/platform/umami"
+
+  install -d -m 0755 -o "$ADMIN_USER" -g "$ADMIN_USER" "$udir"
+  install -m 0644 -o "$ADMIN_USER" -g "$ADMIN_USER" \
+    "$PLATFORM_DIR/umami/compose.yml" "$udir/compose.yml"
+  install -m 0644 -o "$ADMIN_USER" -g "$ADMIN_USER" \
+    "$PLATFORM_DIR/umami/.env.example" "$udir/.env.example"
+  if [[ ! -f $udir/.env ]]; then
+    # Hex secrets are URL-safe, which matters because POSTGRES_PASSWORD is
+    # embedded in DATABASE_URL. Values are never printed.
+    local app_secret pg_pass
+    app_secret=$(openssl rand -hex 32)
+    pg_pass=$(openssl rand -hex 24)
+    install -m 0600 -o "$ADMIN_USER" -g "$ADMIN_USER" /dev/null "$udir/.env"
+    printf 'APP_SECRET=%s\nPOSTGRES_PASSWORD=%s\n' "$app_secret" "$pg_pass" >> "$udir/.env"
+    log "created $udir/.env with generated secrets — back it up to the password manager"
+    log "on first login at https://stats.naferj.com change the default Umami admin password (admin/umami)"
+  fi
+
+  if ! grep -qE '^APP_SECRET=\S' "$udir/.env" \
+    || ! grep -qE '^POSTGRES_PASSWORD=\S' "$udir/.env"; then
+    die "$udir/.env must define non-empty APP_SECRET and POSTGRES_PASSWORD"
+  fi
+
+  runuser -u "$ADMIN_USER" -- sh -c 'cd "$1" && exec docker compose up -d' _ "$udir"
+
+  install -m 0755 -o root -g root \
+    "$HOST_DIR/umami-backup/umami-backup.sh" /usr/local/sbin/umami-backup
+  install -m 0644 -o root -g root \
+    "$HOST_DIR/umami-backup/umami-backup.service" /etc/systemd/system/umami-backup.service
+  install -m 0644 -o root -g root \
+    "$HOST_DIR/umami-backup/umami-backup.timer" /etc/systemd/system/umami-backup.timer
+  systemctl daemon-reload
+  systemctl enable --now umami-backup.timer
+
+  # First boot runs DB migrations; wait for the heartbeat endpoint.
+  local deadline=$(( $(date +%s) + 180 ))
+  until curl -fsS http://127.0.0.1:3011/api/heartbeat >/dev/null 2>&1; do
+    [[ $(date +%s) -lt $deadline ]] \
+      || die "umami /api/heartbeat did not respond within 180s"
+    sleep 3
+  done
+
+  docker ps --format '{{.Names}}' | grep -x umami >/dev/null \
+    || die "umami container is not running"
+  docker ps --format '{{.Names}}' | grep -x umami-db >/dev/null \
+    || die "umami-db container is not running"
+  systemctl is-enabled --quiet umami-backup.timer || die "umami-backup.timer not enabled"
+  systemctl is-active --quiet umami-backup.timer || die "umami-backup.timer is not active"
+  stage_ok umami
+}
+
+# ---------------------------------------------------------------------------
 # main
 # ---------------------------------------------------------------------------
 
@@ -646,18 +726,24 @@ stage_platform
 stage_nginx
 stage_docker_cleanup
 stage_beszel
+stage_umami
 
 cat <<EOF
 
 [provision] All stages complete.
 
 Manual next steps:
-  1. Install the Cloudflare Origin CA certificate, then re-run this script:
+  1. Install the Cloudflare Origin CA certificates, then re-run this script:
        /etc/ssl/cloudflare/origin.pem
        /etc/ssl/cloudflare/origin.key   (mode 600, owner root:root)
+       /etc/ssl/cloudflare/naferj.com/origin.pem
+       /etc/ssl/cloudflare/naferj.com/origin.key   (mode 600, owner root:root)
   2. Confirm admin SSH access, then lock the bootstrap account:
        sudo $0 --admin-user $ADMIN_USER --lock-bootstrap-user $BOOTSTRAP_USER
   3. Beszel: if the agent was not started, set KEY= and TOKEN= in
      ~$(user_home "$ADMIN_USER")/platform/beszel/.env
      (see the warning printed by the beszel stage) and re-run.
+  4. Umami: back up $(user_home "$ADMIN_USER")/platform/umami/.env to the
+     password manager and change the default admin password (admin/umami) on
+     first login at https://stats.naferj.com.
 EOF

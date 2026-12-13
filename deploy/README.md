@@ -54,6 +54,8 @@ verifies it, printing `[stage] <name> OK`. A second run changes nothing.
     are only enabled once the Cloudflare Origin certificate exists.
 11. **docker-cleanup** — daily 04:30 UTC image/build-cache prune (no volumes).
 12. **beszel** — loopback-only monitoring hub + agent skeleton.
+13. **umami** — self-hosted analytics (Postgres-backed) on loopback 3011,
+    weekly pg_dump backups, dashboard at `stats.naferj.com`.
 
 ## Manual steps after provisioning
 
@@ -73,7 +75,19 @@ These cannot be automated (they need secrets or a browser):
    enable the site configs (or they stay disabled and nginx serves only the
    catch-all vhost).
 
-2. **Lock the bootstrap account** — after confirming SSH access as the admin
+2. **Cloudflare Origin CA certificate for naferj.com** — a separate cert for
+   the naferj.com zone covering `naferj.com` + `*.naferj.com` (the portfolio
+   and `stats.naferj.com` vhosts). Install it under its own directory:
+
+   ```bash
+   sudo install -d -m 0755 /etc/ssl/cloudflare/naferj.com
+   sudo install -m 0644 origin.pem /etc/ssl/cloudflare/naferj.com/origin.pem
+   sudo install -m 0600 origin.key /etc/ssl/cloudflare/naferj.com/origin.key   # root:root
+   ```
+
+   Re-run provisioning to enable the naferj.com site configs.
+
+3. **Lock the bootstrap account** — after confirming SSH access as the admin
    user works:
 
    ```bash
@@ -84,12 +98,36 @@ These cannot be automated (they need secrets or a browser):
    This removes the bootstrap user's `authorized_keys` and locks its password;
    the account itself is kept.
 
-3. **Beszel agent credentials** — the hub runs on `127.0.0.1:8090` (reach it
+4. **Beszel agent credentials** — the hub runs on `127.0.0.1:8090` (reach it
    via SSH tunnel). In the hub UI: create a token under Settings → Tokens,
    then add the system with Host / IP `/beszel_socket/beszel.sock`. Copy the
    public key shown into `KEY=` and the token into `TOKEN=` in
    `~/platform/beszel/.env`, then re-run provisioning (or
    `docker compose --project-directory ~/platform/beszel up -d`).
+
+5. **Umami first login** — the dashboard is at `https://stats.naferj.com`
+   (provisioning generated `APP_SECRET`/`POSTGRES_PASSWORD` in
+   `~/platform/umami/.env` on first run). Back that `.env` up to the password
+   manager, then log in with the default `admin`/`umami` credentials and
+   change the password immediately.
+
+## Loopback port registry
+
+Every Docker-published port on the host binds to `127.0.0.1` only; nginx is
+the sole public entrypoint (80/443 restricted to Cloudflare ranges).
+
+| Port | Service                                             | Published by                                                        |
+| ---- | --------------------------------------------------- | ------------------------------------------------------------------- |
+| 3001 | luisardito-shop-backend API                         | `docker-compose.prod.yml` (`api`)                                   |
+| 3002 | luisardito-shop-frontend                            | luisardito-shop-frontend repo deploy (`~/apps/luisardito-frontend`) |
+| 3307 | MySQL 8.0 (loopback only, for SSH-tunnel DB access) | `docker-compose.prod.yml` (`db`)                                    |
+| 8090 | Beszel hub                                          | `deploy/platform/beszel/compose.yml`                                |
+| 3010 | naferj-portfolio                                    | naferj-portfolio repo deploy (`~/apps/naferj-portfolio`)            |
+| 3011 | Umami analytics                                     | `deploy/platform/umami/compose.yml`                                 |
+
+Redis publishes no port in production (compose network only). The dev-only
+ports in `docker-compose.override.yml` (3307/6379/3001) are for local
+development and do not apply on the VPS.
 
 ## Cloudflare range refresh
 
@@ -152,7 +190,7 @@ minutes of downtime.
    ```bash
    sudo ./deploy/provision-server.sh --authorized-keys ~/.ssh/authorized_keys
    ```
-   All 12 stages must print `[stage] <name> OK`.
+   All 13 stages must print `[stage] <name> OK`.
 5. Install the Origin cert:
    ```bash
    sudo install -m 0644 origin.pem /etc/ssl/cloudflare/origin.pem
