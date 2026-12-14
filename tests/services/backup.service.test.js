@@ -361,7 +361,7 @@ describe("backupService MySQL process execution", () => {
     resetBackupConfig();
   });
 
-  test("dumpDatabase spawns mysqldump without a shell and keeps the password out of argv", async () => {
+  test("dumpDatabase spawns a full-database mysqldump without a shell and keeps the password out of argv", async () => {
     const outputPath = "/tmp/backup-2026-11-21.sql.gz";
 
     await backupService.dumpDatabase(outputPath);
@@ -379,7 +379,6 @@ describe("backupService MySQL process execution", () => {
       "--single-transaction",
       "--no-tablespaces",
       "--triggers",
-      "--ignore-table=luisardito_shop.kick_webhook_events",
       "luisardito_shop",
     ]);
     expect(options).toMatchObject({
@@ -388,6 +387,7 @@ describe("backupService MySQL process execution", () => {
     });
     expect(options.env).toEqual({ MYSQL_PWD: mockDbPassword });
     expect(args.some((arg) => arg.includes(mockDbPassword))).toBe(false);
+    expect(args.some((arg) => arg.startsWith("--ignore-table="))).toBe(false);
 
     expect(fs.createWriteStream).toHaveBeenCalledWith(`${outputPath}.partial`);
     expect(mockPipeline).toHaveBeenCalledTimes(1);
