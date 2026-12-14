@@ -318,7 +318,6 @@ class BackupService {
       "--single-transaction",
       "--no-tablespaces",
       "--triggers",
-      `--ignore-table=${connection.database}.kick_webhook_events`,
       connection.database,
     ];
 

@@ -159,11 +159,12 @@ minutes of downtime.
 
 ### Before the window (days ahead, no downtime)
 
-1. **Full dump verified.** Take a full dump including `kick_webhook_events`
-   (routine backups exclude it) and verify the restore into a local MySQL 8.4
-   container: row counts per table must match production exactly, and
-   migrations must be a no-op (36 entries in `SequelizeMeta`). Store the
-   `.sql.gz` locally, never commit it. Record the sha256.
+1. **Full dump verified.** Take a full database dump and verify the restore
+   into a local MySQL 8.4 container. Routine backups include
+   `kick_webhook_events` so webhook idempotency keys survive a restore. Row
+   counts per table must match production exactly, and migrations must be a
+   no-op (36 entries in `SequelizeMeta`). Store the `.sql.gz` locally, never
+   commit it. Record the sha256.
 2. **Cloudflare Origin CA certificate.** In the Cloudflare dashboard
    (SSL/TLS -> Origin Server -> Create Certificate), generate a cert for the
    zone's hostnames, 15-year validity. Store `origin.pem` / `origin.key`
