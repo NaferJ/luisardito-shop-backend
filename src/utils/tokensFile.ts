@@ -35,8 +35,11 @@ function resolveTokensFilePath(): string {
  */
 async function writeTokensFile(tokens: TokenFileData): Promise<void> {
   const filePath = resolveTokensFilePath();
-  await fs.mkdir(path.dirname(filePath), { recursive: true });
-  await fs.writeFile(filePath, JSON.stringify(tokens, null, 2));
+  // Owner-only permissions: the file holds OAuth refresh tokens.
+  await fs.mkdir(path.dirname(filePath), { recursive: true, mode: 0o700 });
+  await fs.writeFile(filePath, JSON.stringify(tokens, null, 2), {
+    mode: 0o600,
+  });
 }
 
 export { TokenFileData, resolveTokensFilePath, writeTokensFile };

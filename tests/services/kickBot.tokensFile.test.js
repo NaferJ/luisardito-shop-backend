@@ -1,3 +1,5 @@
+const fs = require("node:fs").promises;
+const os = require("node:os");
 const path = require("node:path");
 
 jest.useFakeTimers();
@@ -32,5 +34,28 @@ describe("KickBotService tokens file location", () => {
     expect(kickBotService.tokensFile).toBe(
       path.join(process.cwd(), "tokens", "tokens.json")
     );
+  });
+
+  test("writeTokensToFile writes through to <cwd>/tokens/tokens.json", async () => {
+    const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "kickbot-tokens-"));
+    const cwdSpy = jest.spyOn(process, "cwd").mockReturnValue(tmpDir);
+    try {
+      const tokens = {
+        accessToken: "access-token",
+        refreshToken: "refresh-token",
+        expiresAt: 1700000000000,
+        username: "testbot",
+      };
+
+      await kickBotService.writeTokensToFile(tokens);
+
+      const written = JSON.parse(
+        await fs.readFile(path.join(tmpDir, "tokens", "tokens.json"), "utf8")
+      );
+      expect(written).toEqual(tokens);
+    } finally {
+      cwdSpy.mockRestore();
+      await fs.rm(tmpDir, { recursive: true, force: true });
+    }
   });
 });
