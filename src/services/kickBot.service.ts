@@ -5,14 +5,11 @@ import { promises as fs } from "node:fs";
 import path from "node:path";
 import logger from "../utils/logger";
 import toErrorMessage from "../utils/toErrorMessage";
-
-interface TokenFileData {
-  accessToken: string;
-  refreshToken: string;
-  expiresAt: number;
-  refreshExpiresAt?: number;
-  username?: string;
-}
+import {
+  TokenFileData,
+  resolveTokensFilePath,
+  writeTokensFile,
+} from "../utils/tokensFile";
 
 interface TokenRefreshResponse {
   access_token: string;
@@ -50,7 +47,7 @@ class KickBotService {
   constructor() {
     this.apiBase = String(config.kick.apiBaseUrl || "").replace(/\/$/, "");
     this.botUsername = config.kickBot?.username || "Bot";
-    this.tokensFile = path.join(__dirname, "../../tokens/tokens.json");
+    this.tokensFile = resolveTokensFilePath();
 
     // In-flight refresh promises keyed by token identity (single-flight guard)
     this._refreshInFlight = new Map();
@@ -683,7 +680,7 @@ class KickBotService {
   async writeTokensToFile(tokens: TokenFileData) {
     const fullPath = path.resolve(this.tokensFile);
     logger.info("[KickBot] Attempting to save tokens to:", fullPath);
-    await fs.writeFile(this.tokensFile, JSON.stringify(tokens, null, 2));
+    await writeTokensFile(tokens);
     logger.info("[KickBot] Tokens saved successfully to:", fullPath);
   }
 
