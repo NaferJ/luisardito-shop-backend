@@ -6,6 +6,7 @@ import { generatePkce } from "../../utils/pkce.util";
 import { getKickUserData } from "../../utils/kickApi";
 import KickBotTokenService from "../../services/kickBotToken.service";
 import logger from "../../utils/logger";
+import { resolveTokensFilePath, writeTokensFile } from "../../utils/tokensFile";
 
 // Redirect to Kick OAuth (BOT)
 const redirectKickBot = (req: Request, res: Response) => {
@@ -117,13 +118,10 @@ const callbackKickBot = async (req: Request, res: Response) => {
 
     // Also save to tokens.json for auto-refresh
     try {
-      // eslint-disable-next-line @typescript-eslint/no-require-imports
-      const fs = require("node:fs").promises;
-      // eslint-disable-next-line @typescript-eslint/no-require-imports
-      const path = require("node:path");
-      const tokensFile = path.join(__dirname, "../../../tokens/tokens.json");
-      const fullPath = path.resolve(tokensFile);
-      logger.info("[Kick OAuth][callbackKickBot] Saving tokens to:", fullPath);
+      logger.info(
+        "[Kick OAuth][callbackKickBot] Saving tokens to:",
+        resolveTokensFilePath()
+      );
       const tokensForFile = {
         accessToken: access_token,
         refreshToken: refresh_token,
@@ -131,7 +129,7 @@ const callbackKickBot = async (req: Request, res: Response) => {
         refreshExpiresAt: Date.now() + 365 * 24 * 60 * 60 * 1000, // ~1 year
         username: botUsername,
       };
-      await fs.writeFile(tokensFile, JSON.stringify(tokensForFile, null, 2));
+      await writeTokensFile(tokensForFile);
       logger.info("[Kick OAuth][callbackKickBot] Tokens saved to tokens.json");
     } catch (error) {
       logger.error(
