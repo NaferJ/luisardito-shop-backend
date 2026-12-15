@@ -7,7 +7,7 @@ in this repository. Keep this file in sync with `AGENTS.md` and
 
 ## What this project is
 
-**Node.js 20** REST API for the Luisardito gamified points and rewards system.
+**Node.js 22** REST API for the Luisardito gamified points and rewards system.
 **Express 5.1**, **Sequelize 6.37** ORM over **MySQL 8.0** (mysql2 driver),
 **Redis 7** cache (ioredis), **TypeScript** (CommonJS, `tsx` at runtime),
 **Jest** tests. Integrates **Kick** (OAuth 2.0, chat bot via `ws`/`axios`,

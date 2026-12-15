@@ -1,6 +1,6 @@
 # Luisardito Backend
 
-Node.js 20 REST API for the Luisardito gamified points and rewards system. Express 5.1, Sequelize 6.37 ORM over MySQL 8.0, Redis 7 cache (ioredis), TypeScript (CommonJS, tsx runtime), Jest tests. Integrates Kick (OAuth 2.0, chat bot, webhooks) and Discord (discord.js 14), with Cloudinary image storage, node-cron scheduled tasks, pdfkit PDF generation, and bcryptjs password hashing. Containerized with Docker Compose.
+Node.js 22 REST API for the Luisardito gamified points and rewards system. Express 5.1, Sequelize 6.37 ORM over MySQL 8.0, Redis 7 cache (ioredis), TypeScript (CommonJS, tsx runtime), Jest tests. Integrates Kick (OAuth 2.0, chat bot, webhooks) and Discord (discord.js 14), with Cloudinary image storage, node-cron scheduled tasks, pdfkit PDF generation, and bcryptjs password hashing. Containerized with Docker Compose.
 
 See `.github/copilot-instructions.md` for full code conventions and rules.
 

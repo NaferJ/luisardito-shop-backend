@@ -3,12 +3,12 @@
 Node.js REST API for a gamified points and rewards system with Kick streaming integration, Discord integration, and real-time redemption features.
 
 [![License](https://img.shields.io/badge/License-Proprietary-red.svg)](LICENSE)
-[![Node.js](https://img.shields.io/badge/Node.js-20.x-green)](https://nodejs.org/)
+[![Node.js](https://img.shields.io/badge/Node.js-22.x-green)](https://nodejs.org/)
 [![MySQL](https://img.shields.io/badge/MySQL-8.0-blue)](https://www.mysql.com/)
 
 ## Tech Stack
 
-- Runtime: Node.js 20.x (as used in the Dockerfile and CI workflow)
+- Runtime: Node.js 22.x (as used in the Dockerfile and CI workflow)
 - Framework: Express 5.1
 - Database: MySQL 8.0 with Sequelize 6.37 ORM (mysql2 driver)
 - Cache: Redis 7-alpine (ioredis client)
@@ -22,7 +22,7 @@ Node.js REST API for a gamified points and rewards system with Kick streaming in
 
 ## Prerequisites
 
-- Node.js 20.x
+- Node.js 22.x
 - npm (ships with Node.js)
 - Docker and Docker Compose (for the MySQL and Redis containers)
 - A Kick OAuth application (client ID, secret, redirect URI) and a Discord application (bot token, client ID/secret, guild ID) if you intend to use those integrations
