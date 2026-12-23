@@ -23,6 +23,7 @@ jest.mock("../../src/models", () => ({
     count: jest.fn(),
   },
   Usuario: { findByPk: jest.fn() },
+  Rol: {},
   Permiso: { findAll: jest.fn() },
   RolPermiso: {},
 }));
@@ -288,6 +289,7 @@ describe("community.service", () => {
         id: 9,
         nickname: "author",
         avatar: "https://img/avatar.png",
+        badge: null,
       });
     });
 
@@ -334,6 +336,109 @@ describe("community.service", () => {
         like_count: 4,
         author: { id: 9, nickname: "author", avatar: null },
       });
+    });
+  });
+
+  // ---------- createPost ----------
+  describe("createPost", () => {
+    function mockFetchPostDTO(postRow) {
+      CommunityPost.findByPk.mockResolvedValue(postRow);
+      CommunityLike.findAll.mockResolvedValue([]);
+      CommunityComment.findAll.mockResolvedValue([]);
+    }
+
+    test("stores a null title when none is provided", async () => {
+      CommunityPost.create.mockResolvedValue({ id: 1 });
+      mockFetchPostDTO(makePost({ title: null }));
+
+      const result = await service.createPost(9, { body: "hello" });
+
+      expect(CommunityPost.create).toHaveBeenCalledWith({
+        usuario_id: 9,
+        title: null,
+        body: "hello",
+        media: null,
+        status: "visible",
+      });
+      expect(result.title).toBeNull();
+    });
+
+    test("stores the provided title", async () => {
+      CommunityPost.create.mockResolvedValue({ id: 1 });
+      mockFetchPostDTO(makePost());
+
+      await service.createPost(9, { title: "A title", body: "hello" });
+
+      expect(CommunityPost.create).toHaveBeenCalledWith(
+        expect.objectContaining({ title: "A title" })
+      );
+    });
+  });
+
+  // ---------- countNewPosts ----------
+  describe("countNewPosts", () => {
+    test("counts visible posts created after since", async () => {
+      CommunityPost.count.mockResolvedValue(4);
+      const since = new Date("2026-12-01T00:00:00Z");
+
+      const result = await service.countNewPosts(since);
+
+      expect(CommunityPost.count).toHaveBeenCalledWith({
+        where: { status: "visible", creado: { [Op.gt]: since } },
+      });
+      expect(result).toBe(4);
+    });
+  });
+
+  // ---------- author badge ----------
+  describe("author badge", () => {
+    test.each([
+      ["streamer", "creator"],
+      ["moderador", "mod"],
+      ["developer", "dev"],
+      ["usuario", null],
+      ["suscriptor", null],
+      ["unknown-role", null],
+    ])("role %s maps to badge %s", async (nombre, badge) => {
+      CommunityPost.count.mockResolvedValue(1);
+      CommunityPost.findAll.mockResolvedValue([
+        makePost({
+          author: {
+            id: 9,
+            nickname: "author",
+            kick_data: null,
+            Rol: { nombre },
+          },
+        }),
+      ]);
+      CommunityComment.findAll.mockResolvedValue([]);
+
+      const result = await service.listPosts({});
+
+      expect(result.posts[0].author.badge).toBe(badge);
+    });
+
+    test("author without a loaded role gets badge null", async () => {
+      CommunityPost.count.mockResolvedValue(1);
+      CommunityPost.findAll.mockResolvedValue([makePost()]);
+      CommunityComment.findAll.mockResolvedValue([]);
+
+      const result = await service.listPosts({});
+
+      expect(result.posts[0].author.badge).toBeNull();
+    });
+
+    test("createComment response badge comes from req.user's role", async () => {
+      CommunityPost.findByPk.mockResolvedValue(makePost({ usuario_id: 2 }));
+      CommunityComment.create.mockResolvedValue(makeComment({ id: 5 }));
+
+      const result = await service.createComment(
+        1,
+        makeUser({ id: 2, Rol: { nombre: "moderador" } }),
+        "hi"
+      );
+
+      expect(result.author.badge).toBe("mod");
     });
   });
 

@@ -38,7 +38,7 @@ const commentBodySchema = z
   .max(2000, { message: "body must be at most 2000 characters" });
 
 const createPostSchema = z.object({
-  title: postTitleSchema,
+  title: postTitleSchema.optional(),
   body: postBodySchema,
   media: z
     .array(mediaItemSchema)
@@ -74,6 +74,14 @@ const listPostsQuerySchema = z.object({
   limit: z.coerce.number().int().min(1).max(50).optional(),
 });
 
+const newPostsCountQuerySchema = z.object({
+  since: z
+    .string({ message: "since is required" })
+    .refine((value) => !Number.isNaN(Date.parse(value)), {
+      message: "since must be a valid ISO 8601 date",
+    }),
+});
+
 const postIdParamSchema = z.object({
   id: z.coerce
     .number({ message: "id must be a number" })
@@ -99,6 +107,7 @@ export {
   createCommentSchema,
   updateCommentSchema,
   listPostsQuerySchema,
+  newPostsCountQuerySchema,
   postIdParamSchema,
   hideSchema,
   pinSchema,

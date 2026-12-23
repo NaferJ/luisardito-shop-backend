@@ -32,6 +32,10 @@ router.post(
   communityCtrl.createPost
 );
 
+// Must be registered before "/posts/:id" so the numeric param validation
+// does not capture "new-count" and 400 the request.
+router.get("/posts/new-count", auth, communityCtrl.getNewPostsCount);
+
 router.get(
   "/posts/:id",
   auth,

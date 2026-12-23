@@ -1,6 +1,9 @@
 import type { Request, Response } from "express";
 import CommunityService from "../services/community.service";
-import { listPostsQuerySchema } from "../schemas/community.schema";
+import {
+  listPostsQuerySchema,
+  newPostsCountQuerySchema,
+} from "../schemas/community.schema";
 import asyncHandler from "../utils/asyncHandler";
 import AppError from "../utils/AppError";
 
@@ -21,6 +24,20 @@ const listPosts = asyncHandler(async (req: Request, res: Response) => {
     viewerId: req.user ? req.user.id : null,
   });
   res.json(result);
+});
+
+// Same getter-only req.query limitation as listPosts: validate here.
+const getNewPostsCount = asyncHandler(async (req: Request, res: Response) => {
+  const parsed = newPostsCountQuerySchema.safeParse(req.query);
+  if (!parsed.success) {
+    const message = parsed.error.issues.map((issue) => issue.message).join(" ");
+    throw new AppError(message, 400, { issues: parsed.error.issues });
+  }
+
+  const count = await CommunityService.countNewPosts(
+    new Date(parsed.data.since)
+  );
+  res.json({ count });
 });
 
 const createPost = asyncHandler(async (req: Request, res: Response) => {
@@ -119,6 +136,7 @@ const setCommentPinned = asyncHandler(async (req: Request, res: Response) => {
 
 export = {
   listPosts,
+  getNewPostsCount,
   createPost,
   getPost,
   createComment,

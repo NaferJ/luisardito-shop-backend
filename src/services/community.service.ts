@@ -6,6 +6,7 @@ import {
   CommunityComment,
   CommunityLike,
   Usuario,
+  Rol,
   Permiso,
   RolPermiso,
 } from "../models";
@@ -26,6 +27,7 @@ const AUTHOR_INCLUDE = {
   model: Usuario,
   as: "author",
   attributes: ["id", "nickname", "kick_data"],
+  include: [{ model: Rol, attributes: ["nombre"] }],
 };
 
 const POST_LIKE_COUNT_SQL =
@@ -38,10 +40,13 @@ const COMMENT_LIKE_COUNT_SQL =
 // HN-style hot ranking: score decays with post age
 const HOT_SCORE_SQL = `${POST_LIKE_COUNT_SQL} / POW(TIMESTAMPDIFF(HOUR, CommunityPost.creado, NOW()) + 2, 1.8)`;
 
+type AuthorBadge = "creator" | "mod" | "dev";
+
 interface AuthorDTO {
   id: number;
   nickname: string;
   avatar: string | null;
+  badge: AuthorBadge | null;
 }
 
 interface TopCommentDTO {
@@ -70,7 +75,7 @@ interface CommentDTO {
 
 interface PostDTO {
   id: number;
-  title: string;
+  title: string | null;
   body: string;
   media: CommunityMediaItem[];
   pinned: boolean;
@@ -106,7 +111,7 @@ interface ListPostsResult {
 }
 
 interface CreatePostData {
-  title: string;
+  title?: string;
   body: string;
   media?: CommunityMediaItem[];
 }
@@ -132,13 +137,31 @@ function numericAttr(
   return Number(value ?? 0);
 }
 
+// Role names from the roles seed mapped onto the badge the feed renders.
+function badgeForRole(roleName: string | null | undefined): AuthorBadge | null {
+  switch (roleName) {
+    case "streamer":
+      return "creator";
+    case "moderador":
+      return "mod";
+    case "developer":
+      return "dev";
+    default:
+      return null;
+  }
+}
+
 function toAuthorDTO(user: Usuario | null | undefined): AuthorDTO | null {
   if (!user) return null;
   const kickData = user.kick_data as { avatar_url?: string } | null;
+  // Usuario.belongsTo(Rol) has no alias, so the eager-loaded role lands on
+  // the capitalized `Rol` property (same pattern as usuarios.controller).
+  const rol = (user as Usuario & { Rol?: { nombre?: string } | null }).Rol;
   return {
     id: user.id,
     nickname: user.nickname,
     avatar: kickData?.avatar_url ?? null,
+    badge: badgeForRole(rol?.nombre),
   };
 }
 
@@ -467,6 +490,14 @@ async function listPosts(
   };
 }
 
+// Number of visible posts created after `since`; drives the feed's
+// "N new posts" pill. A future `since` simply returns 0.
+function countNewPosts(since: Date): Promise<number> {
+  return CommunityPost.count({
+    where: { status: "visible", creado: { [Op.gt]: since } },
+  });
+}
+
 async function getPost(
   postId: number,
   viewer: Usuario | null,
@@ -555,13 +586,19 @@ async function createPost(
   // posts are created as visible for now.
   const post = await CommunityPost.create({
     usuario_id: userId,
-    title: data.title,
+    title: data.title ?? null,
     body: data.body,
     media: data.media ?? null,
     status: "visible",
   });
 
   return fetchPostDTO(post.id, userId);
+}
+
+// Notification text quotes the post title; titleless posts fall back to a
+// body snippet.
+function postLabel(post: CommunityPost): string {
+  return post.title ?? post.body.slice(0, 50);
 }
 
 async function createComment(
@@ -603,7 +640,7 @@ async function createComment(
       await NotificacionService.crear(
         post.usuario_id,
         "Nueva respuesta en tu post",
-        `${user.nickname} comentó en "${post.title}"`,
+        `${user.nickname} comentó en "${postLabel(post)}"`,
         "comunidad_respuesta",
         {
           post_id: post.id,
@@ -632,7 +669,7 @@ async function createComment(
       await NotificacionService.crear(
         parent.usuario_id,
         "Nueva respuesta a tu comentario",
-        `${user.nickname} respondió a tu comentario en "${post.title}"`,
+        `${user.nickname} respondió a tu comentario en "${postLabel(post)}"`,
         "comunidad_respuesta",
         {
           post_id: post.id,
@@ -899,6 +936,7 @@ const CommunityService = {
   buildFeedOrder,
   buildCommentTree,
   listPosts,
+  countNewPosts,
   getPost,
   createPost,
   createComment,
