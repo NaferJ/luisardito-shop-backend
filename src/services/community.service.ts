@@ -492,7 +492,7 @@ async function listPosts(
 
 // Number of visible posts created after `since`; drives the feed's
 // "N new posts" pill. A future `since` simply returns 0.
-async function countNewPosts(since: Date): Promise<number> {
+function countNewPosts(since: Date): Promise<number> {
   return CommunityPost.count({
     where: { status: "visible", creado: { [Op.gt]: since } },
   });
