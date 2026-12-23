@@ -14,13 +14,18 @@ const {
   CommunityPost,
   CommunityComment,
   CommunityLike,
+  CommunityPoll,
+  CommunityPollOption,
+  CommunityPollVote,
   Usuario,
   Permiso,
 } = require("../../src/models");
+const { sequelize } = require("../../src/models/database");
 const {
   createPostSchema,
   updatePostSchema,
   createCommentSchema,
+  votePollSchema,
   updateCommentSchema,
   listPostsQuerySchema,
   newPostsCountQuerySchema,
@@ -47,7 +52,42 @@ function makePostRow(overrides = {}) {
   };
 }
 
+function makePollOptionRow(overrides = {}) {
+  return {
+    id: 11,
+    poll_id: 30,
+    label: "Yes",
+    position: 1,
+    creado: new Date("2026-09-28T10:00:00Z"),
+    actualizado: new Date("2026-09-28T10:00:00Z"),
+    ...overrides,
+  };
+}
+
+function makePollRow(overrides = {}) {
+  return {
+    id: 30,
+    post_id: 1,
+    ends_at: new Date("2099-01-01T00:00:00Z"),
+    creado: new Date("2026-09-28T10:00:00Z"),
+    actualizado: new Date("2026-09-28T10:00:00Z"),
+    options: [
+      makePollOptionRow(),
+      makePollOptionRow({ id: 12, label: "No", position: 2 }),
+    ],
+    ...overrides,
+  };
+}
+
 describe("community routes", () => {
+  beforeEach(() => {
+    jest
+      .spyOn(sequelize, "transaction")
+      .mockImplementation(async (cb) => cb({}));
+    jest.spyOn(CommunityPoll, "findAll").mockResolvedValue([]);
+    jest.spyOn(CommunityPollVote, "findAll").mockResolvedValue([]);
+  });
+
   afterEach(() => {
     jest.restoreAllMocks();
   });
@@ -76,6 +116,34 @@ describe("community routes", () => {
       });
       expect(res.body.posts[0].viewer_liked).toBe(false);
       expect(res.body.posts[0].top_comment).toBeNull();
+      expect(res.body.posts[0].poll).toBeNull();
+    });
+
+    test("guest feed includes a poll without revealing vote counts", async () => {
+      jest.spyOn(CommunityPost, "count").mockResolvedValue(1);
+      jest.spyOn(CommunityPost, "findAll").mockResolvedValue([makePostRow()]);
+      jest.spyOn(CommunityComment, "findAll").mockResolvedValue([]);
+      CommunityPoll.findAll.mockResolvedValue([makePollRow()]);
+      CommunityPollVote.findAll.mockImplementation((query) => {
+        if (query.group) {
+          return Promise.resolve([{ option_id: 11, votes: 8 }]);
+        }
+        return Promise.resolve([]);
+      });
+
+      const res = await request(app).get("/api/community/posts");
+
+      expect(res.status).toBe(200);
+      expect(res.body.posts[0].poll).toMatchObject({
+        id: 30,
+        expired: false,
+        total_votes: null,
+        viewer_vote: null,
+      });
+      expect(res.body.posts[0].poll.options).toEqual([
+        expect.objectContaining({ id: 11, label: "Yes", votes: null }),
+        expect.objectContaining({ id: 12, label: "No", votes: null }),
+      ]);
     });
 
     test("author badge is derived from the author's role", async () => {
@@ -161,6 +229,38 @@ describe("community routes", () => {
       const res = await request(app).get("/api/community/posts/abc");
       expect(res.status).toBe(400);
     });
+
+    test("detail includes an expired poll with results visible to a guest", async () => {
+      jest.spyOn(CommunityPost, "findByPk").mockResolvedValue(makePostRow());
+      jest.spyOn(CommunityPost, "increment").mockResolvedValue([]);
+      jest.spyOn(CommunityComment, "findAll").mockResolvedValue([]);
+      CommunityPoll.findAll.mockResolvedValue([
+        makePollRow({ ends_at: new Date("2020-01-01T00:00:00Z") }),
+      ]);
+      CommunityPollVote.findAll.mockImplementation((query) => {
+        if (query.group) {
+          return Promise.resolve([
+            { option_id: 11, votes: 4 },
+            { option_id: 12, votes: 2 },
+          ]);
+        }
+        return Promise.resolve([]);
+      });
+
+      const res = await request(app).get("/api/community/posts/1");
+
+      expect(res.status).toBe(200);
+      expect(res.body.poll).toMatchObject({
+        id: 30,
+        expired: true,
+        total_votes: 6,
+        viewer_vote: null,
+      });
+      expect(res.body.poll.options).toEqual([
+        expect.objectContaining({ id: 11, votes: 4 }),
+        expect.objectContaining({ id: 12, votes: 2 }),
+      ]);
+    });
   });
 
   describe("auth enforcement", () => {
@@ -176,6 +276,14 @@ describe("community routes", () => {
       const res = await request(app)
         .post("/api/community/posts/1/comments")
         .send({ body: "hi" });
+      expect(res.status).toBe(401);
+      expect(res.body.code).toBe("TOKEN_MISSING");
+    });
+
+    test("POST /api/community/posts/:id/poll/vote without token -> 401", async () => {
+      const res = await request(app)
+        .post("/api/community/posts/1/poll/vote")
+        .send({ option_id: 11 });
       expect(res.status).toBe(401);
       expect(res.body.code).toBe("TOKEN_MISSING");
     });
@@ -350,6 +458,228 @@ describe("community routes", () => {
     });
   });
 
+  describe("poll endpoints", () => {
+    function pollAuthToken(userId) {
+      return jwt.sign({ userId }, process.env.JWT_SECRET);
+    }
+
+    function mockPollAuthUser() {
+      jest.spyOn(Usuario, "findByPk").mockImplementation(async (id) => ({
+        id: Number(id),
+        nickname: "voter",
+        rol_id: 1,
+      }));
+    }
+
+    function mockVisiblePollPost(poll = makePollRow()) {
+      jest.spyOn(CommunityPost, "findByPk").mockResolvedValue(makePostRow());
+      jest.spyOn(CommunityComment, "findAll").mockResolvedValue([]);
+      jest.spyOn(CommunityLike, "findAll").mockResolvedValue([]);
+      CommunityPoll.findAll.mockResolvedValue([poll]);
+    }
+
+    test("POST /api/community/posts creates a poll post and returns its poll", async () => {
+      mockPollAuthUser();
+      jest.spyOn(CommunityPost, "create").mockResolvedValue({ id: 1 });
+      jest.spyOn(CommunityPoll, "create").mockResolvedValue({ id: 30 });
+      jest.spyOn(CommunityPollOption, "bulkCreate").mockResolvedValue([]);
+      mockVisiblePollPost();
+
+      const res = await request(app)
+        .post("/api/community/posts")
+        .set("Authorization", `Bearer ${pollAuthToken(51)}`)
+        .send({
+          body: "Which reward should restock first?",
+          poll: {
+            options: [" Emotes ", "Sound effects"],
+            duration_hours: 48,
+          },
+        });
+
+      expect(res.status).toBe(201);
+      expect(sequelize.transaction).toHaveBeenCalledTimes(1);
+      expect(CommunityPoll.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          post_id: 1,
+          ends_at: expect.any(Date),
+        }),
+        { transaction: {} }
+      );
+      expect(CommunityPollOption.bulkCreate).toHaveBeenCalledWith(
+        [
+          { poll_id: 30, label: "Emotes", position: 1 },
+          { poll_id: 30, label: "Sound effects", position: 2 },
+        ],
+        { transaction: {} }
+      );
+      expect(res.body.poll).toMatchObject({
+        id: 30,
+        expired: false,
+        total_votes: null,
+        viewer_vote: null,
+      });
+    });
+
+    test("POST /api/community/posts rejects invalid poll definitions", async () => {
+      mockPollAuthUser();
+      const createSpy = jest.spyOn(CommunityPost, "create");
+      const cases = [
+        {
+          userId: 52,
+          poll: { options: ["Only one"], duration_hours: 24 },
+          message: "at least 2",
+        },
+        {
+          userId: 53,
+          poll: {
+            options: ["One", "Two", "Three", "Four", "Five"],
+            duration_hours: 24,
+          },
+          message: "at most 4",
+        },
+        {
+          userId: 54,
+          poll: { options: ["Same", " Same "], duration_hours: 24 },
+          message: "duplicates",
+        },
+        {
+          userId: 55,
+          poll: { options: ["Yes", "No"], duration_hours: 0 },
+          message: "at least 1",
+        },
+        {
+          userId: 56,
+          poll: { options: ["Yes", "No"], duration_hours: 169 },
+          message: "at most 168",
+        },
+      ];
+
+      for (const testCase of cases) {
+        const res = await request(app)
+          .post("/api/community/posts")
+          .set("Authorization", `Bearer ${pollAuthToken(testCase.userId)}`)
+          .send({ body: "Poll question", poll: testCase.poll });
+
+        expect(res.status).toBe(400);
+        expect(res.body.error).toContain(testCase.message);
+      }
+      expect(createSpy).not.toHaveBeenCalled();
+    });
+
+    test("POST /api/community/posts/:id/poll/vote records a vote and reveals results", async () => {
+      mockPollAuthUser();
+      mockVisiblePollPost();
+      jest.spyOn(CommunityPollVote, "findOne").mockResolvedValue(null);
+      jest.spyOn(CommunityPollVote, "create").mockResolvedValue({ id: 99 });
+      CommunityPollVote.findAll.mockImplementation((query) => {
+        if (query.group) {
+          return Promise.resolve([{ option_id: 11, votes: 1 }]);
+        }
+        return Promise.resolve([{ poll_id: 30, option_id: 11 }]);
+      });
+
+      const res = await request(app)
+        .post("/api/community/posts/1/poll/vote")
+        .set("Authorization", `Bearer ${pollAuthToken(60)}`)
+        .send({ option_id: 11 });
+
+      expect(res.status).toBe(200);
+      expect(CommunityPollVote.create).toHaveBeenCalledWith({
+        poll_id: 30,
+        option_id: 11,
+        usuario_id: 60,
+      });
+      expect(res.body.poll).toMatchObject({
+        id: 30,
+        total_votes: 1,
+        viewer_vote: 11,
+      });
+      expect(res.body.poll.options).toEqual([
+        expect.objectContaining({ id: 11, votes: 1 }),
+        expect.objectContaining({ id: 12, votes: 0 }),
+      ]);
+    });
+
+    test("POST vote rejects a second vote with 409", async () => {
+      mockPollAuthUser();
+      mockVisiblePollPost();
+      jest.spyOn(CommunityPollVote, "findOne").mockResolvedValue({
+        poll_id: 30,
+        option_id: 12,
+        usuario_id: 61,
+      });
+      const createSpy = jest.spyOn(CommunityPollVote, "create");
+
+      const res = await request(app)
+        .post("/api/community/posts/1/poll/vote")
+        .set("Authorization", `Bearer ${pollAuthToken(61)}`)
+        .send({ option_id: 11 });
+
+      expect(res.status).toBe(409);
+      expect(res.body.error).toBe("User has already voted in this poll");
+      expect(createSpy).not.toHaveBeenCalled();
+    });
+
+    test("POST vote rejects an expired poll with 409", async () => {
+      mockPollAuthUser();
+      mockVisiblePollPost(
+        makePollRow({ ends_at: new Date("2020-01-01T00:00:00Z") })
+      );
+      const createSpy = jest.spyOn(CommunityPollVote, "create");
+
+      const res = await request(app)
+        .post("/api/community/posts/1/poll/vote")
+        .set("Authorization", `Bearer ${pollAuthToken(62)}`)
+        .send({ option_id: 11 });
+
+      expect(res.status).toBe(409);
+      expect(res.body.error).toBe("Poll has expired");
+      expect(createSpy).not.toHaveBeenCalled();
+    });
+
+    test("POST vote rejects an option outside the poll with 400", async () => {
+      mockPollAuthUser();
+      mockVisiblePollPost();
+      const createSpy = jest.spyOn(CommunityPollVote, "create");
+
+      const res = await request(app)
+        .post("/api/community/posts/1/poll/vote")
+        .set("Authorization", `Bearer ${pollAuthToken(63)}`)
+        .send({ option_id: 99 });
+
+      expect(res.status).toBe(400);
+      expect(res.body.error).toBe("Option does not belong to this poll");
+      expect(createSpy).not.toHaveBeenCalled();
+    });
+
+    test("POST vote on a post without a poll -> 404", async () => {
+      mockPollAuthUser();
+      jest.spyOn(CommunityPost, "findByPk").mockResolvedValue(makePostRow());
+      CommunityPoll.findAll.mockResolvedValue([]);
+
+      const res = await request(app)
+        .post("/api/community/posts/1/poll/vote")
+        .set("Authorization", `Bearer ${pollAuthToken(64)}`)
+        .send({ option_id: 11 });
+
+      expect(res.status).toBe(404);
+      expect(res.body.error).toBe("Poll not found");
+    });
+
+    test("POST vote with invalid option_id -> 400 before hitting the service", async () => {
+      mockPollAuthUser();
+      const postLookup = jest.spyOn(CommunityPost, "findByPk");
+
+      const res = await request(app)
+        .post("/api/community/posts/1/poll/vote")
+        .set("Authorization", `Bearer ${pollAuthToken(65)}`)
+        .send({ option_id: "not-a-number" });
+
+      expect(res.status).toBe(400);
+      expect(postLookup).not.toHaveBeenCalled();
+    });
+  });
+
   describe("zod schemas", () => {
     test("createPostSchema rejects empty body and oversized title", () => {
       expect(createPostSchema.safeParse({}).success).toBe(false);
@@ -361,6 +691,61 @@ describe("community routes", () => {
       ).toBe(true);
       // Title is optional; the body alone makes a valid post.
       expect(createPostSchema.safeParse({ body: "x" }).success).toBe(true);
+    });
+
+    test("createPostSchema validates and normalizes poll definitions", () => {
+      const valid = createPostSchema.safeParse({
+        body: "Question",
+        poll: { options: [" Yes ", "No"], duration_hours: 24 },
+      });
+      expect(valid.success).toBe(true);
+      expect(valid.data.poll.options).toEqual(["Yes", "No"]);
+      for (const boundaryPoll of [
+        { options: ["A", "B"], duration_hours: 1 },
+        { options: ["A", "B", "C", "D"], duration_hours: 168 },
+      ]) {
+        expect(
+          createPostSchema.safeParse({ body: "Question", poll: boundaryPoll })
+            .success
+        ).toBe(true);
+      }
+
+      const invalidPolls = [
+        { options: ["Yes"], duration_hours: 24 },
+        { options: ["A", "B", "C", "D", "E"], duration_hours: 24 },
+        { options: ["Same", " Same "], duration_hours: 24 },
+        { options: ["", "No"], duration_hours: 24 },
+        { options: ["Yes", "No"], duration_hours: 0 },
+        { options: ["Yes", "No"], duration_hours: 169 },
+        { options: ["Yes", "No"], duration_hours: 1.5 },
+      ];
+      for (const poll of invalidPolls) {
+        expect(
+          createPostSchema.safeParse({ body: "Question", poll }).success
+        ).toBe(false);
+      }
+    });
+
+    test("createPostSchema enforces the poll option label length cap", () => {
+      const atCap = createPostSchema.safeParse({
+        body: "Question",
+        poll: { options: ["x".repeat(100), "No"], duration_hours: 24 },
+      });
+      const overCap = createPostSchema.safeParse({
+        body: "Question",
+        poll: { options: ["x".repeat(101), "No"], duration_hours: 24 },
+      });
+
+      expect(atCap.success).toBe(true);
+      expect(overCap.success).toBe(false);
+    });
+
+    test("votePollSchema requires a positive integer option_id", () => {
+      expect(votePollSchema.safeParse({ option_id: 1 }).success).toBe(true);
+      expect(votePollSchema.safeParse({}).success).toBe(false);
+      expect(votePollSchema.safeParse({ option_id: 0 }).success).toBe(false);
+      expect(votePollSchema.safeParse({ option_id: 1.5 }).success).toBe(false);
+      expect(votePollSchema.safeParse({ option_id: "1" }).success).toBe(false);
     });
 
     test("pinSchema requires a boolean", () => {

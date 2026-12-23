@@ -37,6 +37,29 @@ const commentBodySchema = z
   .min(1, { message: "body is required" })
   .max(2000, { message: "body must be at most 2000 characters" });
 
+const pollOptionLabelSchema = z
+  .string({ message: "poll option labels must be strings" })
+  .trim()
+  .min(1, { message: "poll option labels must not be empty" })
+  .max(100, { message: "poll option labels must be at most 100 characters" });
+
+const createPollSchema = z.object({
+  options: z
+    .array(pollOptionLabelSchema, {
+      message: "poll options are required",
+    })
+    .min(2, { message: "a poll must have at least 2 options" })
+    .max(4, { message: "a poll can have at most 4 options" })
+    .refine((options) => new Set(options).size === options.length, {
+      message: "poll options must not contain duplicates",
+    }),
+  duration_hours: z
+    .number({ message: "poll duration_hours must be a number" })
+    .int({ message: "poll duration_hours must be an integer" })
+    .min(1, { message: "poll duration_hours must be at least 1" })
+    .max(168, { message: "poll duration_hours must be at most 168" }),
+});
+
 const createPostSchema = z.object({
   title: postTitleSchema.optional(),
   body: postBodySchema,
@@ -44,6 +67,7 @@ const createPostSchema = z.object({
     .array(mediaItemSchema)
     .max(4, { message: "a post can have at most 4 media items" })
     .optional(),
+  poll: createPollSchema.optional(),
 });
 
 const updatePostSchema = z
@@ -62,6 +86,13 @@ const createCommentSchema = z.object({
     .int({ message: "parent_id must be an integer" })
     .positive({ message: "parent_id must be a positive integer" })
     .nullish(),
+});
+
+const votePollSchema = z.object({
+  option_id: z
+    .number({ message: "option_id must be a number" })
+    .int({ message: "option_id must be an integer" })
+    .positive({ message: "option_id must be a positive integer" }),
 });
 
 const updateCommentSchema = z.object({
@@ -105,6 +136,7 @@ export {
   createPostSchema,
   updatePostSchema,
   createCommentSchema,
+  votePollSchema,
   updateCommentSchema,
   listPostsQuerySchema,
   newPostsCountQuerySchema,

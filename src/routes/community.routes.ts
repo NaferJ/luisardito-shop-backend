@@ -12,6 +12,7 @@ import {
   createPostSchema,
   updatePostSchema,
   createCommentSchema,
+  votePollSchema,
   updateCommentSchema,
   postIdParamSchema,
   pinSchema,
@@ -50,6 +51,15 @@ router.post(
   validate(postIdParamSchema, "params"),
   validate(createCommentSchema),
   communityCtrl.createComment
+);
+
+router.post(
+  "/posts/:id/poll/vote",
+  authRequired,
+  communityWriteLimiter,
+  validate(postIdParamSchema, "params"),
+  validate(votePollSchema),
+  communityCtrl.votePoll
 );
 
 router.post(

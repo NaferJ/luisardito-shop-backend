@@ -30,6 +30,9 @@ import UserWatchtime from "./userWatchtime.model";
 import CommunityPost from "./communityPost.model";
 import CommunityComment from "./communityComment.model";
 import CommunityLike from "./communityLike.model";
+import CommunityPoll from "./communityPoll.model";
+import CommunityPollOption from "./communityPollOption.model";
+import CommunityPollVote from "./communityPollVote.model";
 
 // DEFINE ASSOCIATIONS
 // Association between Permiso and RolPermiso (needed for the include in the middleware)
@@ -148,6 +151,44 @@ CommunityComment.belongsTo(Usuario, {
 Usuario.hasMany(CommunityComment, { foreignKey: "usuario_id" });
 CommunityLike.belongsTo(Usuario, { foreignKey: "usuario_id" });
 Usuario.hasMany(CommunityLike, { foreignKey: "usuario_id" });
+CommunityPost.hasOne(CommunityPoll, {
+  foreignKey: "post_id",
+  as: "poll",
+  onDelete: "CASCADE",
+});
+CommunityPoll.belongsTo(CommunityPost, { foreignKey: "post_id", as: "post" });
+CommunityPoll.hasMany(CommunityPollOption, {
+  foreignKey: "poll_id",
+  as: "options",
+  onDelete: "CASCADE",
+});
+CommunityPollOption.belongsTo(CommunityPoll, {
+  foreignKey: "poll_id",
+  as: "poll",
+});
+CommunityPoll.hasMany(CommunityPollVote, {
+  foreignKey: "poll_id",
+  as: "votes",
+  onDelete: "CASCADE",
+});
+CommunityPollVote.belongsTo(CommunityPoll, {
+  foreignKey: "poll_id",
+  as: "poll",
+});
+CommunityPollOption.hasMany(CommunityPollVote, {
+  foreignKey: "option_id",
+  as: "votes",
+  onDelete: "CASCADE",
+});
+CommunityPollVote.belongsTo(CommunityPollOption, {
+  foreignKey: "option_id",
+  as: "option",
+});
+CommunityPollVote.belongsTo(Usuario, {
+  foreignKey: "usuario_id",
+  as: "usuario",
+});
+Usuario.hasMany(CommunityPollVote, { foreignKey: "usuario_id" });
 
 // Export sequelize and all models
 export {
@@ -180,6 +221,9 @@ export {
   CommunityPost,
   CommunityComment,
   CommunityLike,
+  CommunityPoll,
+  CommunityPollOption,
+  CommunityPollVote,
 };
 
 // Default export for compatibility with `import models from "../models"`
@@ -213,4 +257,7 @@ export default {
   CommunityPost,
   CommunityComment,
   CommunityLike,
+  CommunityPoll,
+  CommunityPollOption,
+  CommunityPollVote,
 };
