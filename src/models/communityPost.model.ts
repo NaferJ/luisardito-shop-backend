@@ -24,7 +24,7 @@ class CommunityPost extends Model<
 > {
   declare id: CreationOptional<number>;
   declare usuario_id: number;
-  declare title: string;
+  declare title: string | null;
   declare body: string;
   declare media: CommunityMediaItem[] | null;
   declare pinned: CreationOptional<boolean>;
@@ -46,7 +46,7 @@ CommunityPost.init(
     ...communitySharedColumns,
     title: {
       type: DataTypes.STRING(200),
-      allowNull: false,
+      allowNull: true,
     },
     body: {
       type: DataTypes.TEXT,

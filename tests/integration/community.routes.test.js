@@ -2,6 +2,7 @@ process.env.JWT_SECRET = process.env.JWT_SECRET || "test-secret";
 
 const request = require("supertest");
 const jwt = require("jsonwebtoken");
+const { Op } = require("sequelize");
 
 // View tracking must never hit a real Redis in tests.
 jest.mock("../../src/config/redis.config", () => ({
@@ -12,6 +13,7 @@ const app = require("../../app");
 const {
   CommunityPost,
   CommunityComment,
+  CommunityLike,
   Usuario,
   Permiso,
 } = require("../../src/models");
@@ -21,6 +23,7 @@ const {
   createCommentSchema,
   updateCommentSchema,
   listPostsQuerySchema,
+  newPostsCountQuerySchema,
   pinSchema,
 } = require("../../src/schemas/community.schema");
 
@@ -69,13 +72,67 @@ describe("community routes", () => {
         id: 9,
         nickname: "author",
         avatar: null,
+        badge: null,
       });
       expect(res.body.posts[0].viewer_liked).toBe(false);
       expect(res.body.posts[0].top_comment).toBeNull();
     });
 
+    test("author badge is derived from the author's role", async () => {
+      jest.spyOn(CommunityPost, "count").mockResolvedValue(1);
+      jest.spyOn(CommunityPost, "findAll").mockResolvedValue([
+        makePostRow({
+          author: {
+            id: 9,
+            nickname: "author",
+            kick_data: null,
+            Rol: { nombre: "streamer" },
+          },
+        }),
+      ]);
+      jest.spyOn(CommunityComment, "findAll").mockResolvedValue([]);
+
+      const res = await request(app).get("/api/community/posts");
+
+      expect(res.status).toBe(200);
+      expect(res.body.posts[0].author.badge).toBe("creator");
+    });
+
     test("invalid sort -> 400", async () => {
       const res = await request(app).get("/api/community/posts?sort=bogus");
+      expect(res.status).toBe(400);
+    });
+  });
+
+  describe("GET /api/community/posts/new-count", () => {
+    test("valid since returns the count of newer visible posts", async () => {
+      const countSpy = jest.spyOn(CommunityPost, "count").mockResolvedValue(3);
+
+      const res = await request(app).get(
+        "/api/community/posts/new-count?since=2026-12-01T00:00:00Z"
+      );
+
+      // 200 proves the route was not swallowed by /posts/:id (which would
+      // reject the non-numeric "new-count" param with 400).
+      expect(res.status).toBe(200);
+      expect(res.body).toEqual({ count: 3 });
+      expect(countSpy).toHaveBeenCalledWith({
+        where: {
+          status: "visible",
+          creado: { [Op.gt]: new Date("2026-12-01T00:00:00Z") },
+        },
+      });
+    });
+
+    test("missing since -> 400", async () => {
+      const res = await request(app).get("/api/community/posts/new-count");
+      expect(res.status).toBe(400);
+    });
+
+    test("non-date since -> 400", async () => {
+      const res = await request(app).get(
+        "/api/community/posts/new-count?since=not-a-date"
+      );
       expect(res.status).toBe(400);
     });
   });
@@ -198,6 +255,43 @@ describe("community routes", () => {
       expect(res.status).toBe(400);
     });
 
+    test("POST /api/community/posts without a title -> 201 with title null", async () => {
+      // Distinct user id: the strict communityPostLimiter buckets per user.
+      jest
+        .spyOn(Usuario, "findByPk")
+        .mockResolvedValue({ id: 3, nickname: "u", rol_id: 1 });
+      jest.spyOn(CommunityPost, "create").mockResolvedValue({ id: 1 });
+      jest
+        .spyOn(CommunityPost, "findByPk")
+        .mockResolvedValue(makePostRow({ title: null }));
+      jest.spyOn(CommunityComment, "findAll").mockResolvedValue([]);
+      jest.spyOn(CommunityLike, "findAll").mockResolvedValue([]);
+
+      const res = await request(app)
+        .post("/api/community/posts")
+        .set("Authorization", `Bearer ${authToken(3)}`)
+        .send({ body: "hello feed" });
+
+      expect(res.status).toBe(201);
+      expect(res.body.title).toBeNull();
+      expect(CommunityPost.create).toHaveBeenCalledWith(
+        expect.objectContaining({ title: null, body: "hello feed" })
+      );
+    });
+
+    test("POST /api/community/posts with a too-short title -> 400", async () => {
+      jest
+        .spyOn(Usuario, "findByPk")
+        .mockResolvedValue({ id: 5, nickname: "u", rol_id: 1 });
+
+      const res = await request(app)
+        .post("/api/community/posts")
+        .set("Authorization", `Bearer ${authToken(5)}`)
+        .send({ title: "ab", body: "hello feed" });
+
+      expect(res.status).toBe(400);
+    });
+
     test("PATCH /api/community/posts/:id with no fields -> 400", async () => {
       // Distinct user id so the strict communityPostLimiter bucket is separate.
       jest
@@ -265,6 +359,8 @@ describe("community routes", () => {
       expect(
         createPostSchema.safeParse({ title: "ok title", body: "x" }).success
       ).toBe(true);
+      // Title is optional; the body alone makes a valid post.
+      expect(createPostSchema.safeParse({ body: "x" }).success).toBe(true);
     });
 
     test("pinSchema requires a boolean", () => {
@@ -301,6 +397,17 @@ describe("community routes", () => {
       ).toBe(false);
       expect(
         createCommentSchema.safeParse({ body: "hi", parent_id: "x" }).success
+      ).toBe(false);
+    });
+
+    test("newPostsCountQuerySchema requires a parseable since date", () => {
+      expect(
+        newPostsCountQuerySchema.safeParse({ since: "2026-12-01T00:00:00Z" })
+          .success
+      ).toBe(true);
+      expect(newPostsCountQuerySchema.safeParse({}).success).toBe(false);
+      expect(
+        newPostsCountQuerySchema.safeParse({ since: "not-a-date" }).success
       ).toBe(false);
     });
 
