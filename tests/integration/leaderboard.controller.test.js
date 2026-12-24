@@ -1,5 +1,6 @@
 jest.mock("../../src/services/leaderboard.service", () => ({
   getLeaderboard: jest.fn(),
+  getWeeklyEarnedPoints: jest.fn(),
   getUserPositionHistory: jest.fn(),
   getLeaderboardStats: jest.fn(),
   createSnapshot: jest.fn(),
@@ -52,6 +53,7 @@ function expectNextCalledWithError(next, res) {
 describe("leaderboard.controller", () => {
   beforeEach(() => {
     jest.clearAllMocks();
+    service.getWeeklyEarnedPoints.mockResolvedValue(0);
   });
 
   describe("getLeaderboard", () => {
@@ -223,21 +225,31 @@ describe("leaderboard.controller", () => {
   });
 
   describe("getMyPosition", () => {
-    test("with user_position -> data, 200", async () => {
+    test("with user_position -> data including points_this_week, 200", async () => {
       const userPosition = { usuario_id: 1, position: 5, puntos: 100 };
       service.getLeaderboard.mockResolvedValue({
         user_position: userPosition,
       });
+      service.getWeeklyEarnedPoints.mockResolvedValue(42);
 
       const req = { query: {}, params: {}, user: { id: 1 } };
       const res = createRes();
 
       await controller.getMyPosition(req, res);
 
+      expect(service.getLeaderboard).toHaveBeenCalledWith({
+        limit: 1,
+        offset: 0,
+        userId: 1,
+      });
+      expect(service.getWeeklyEarnedPoints).toHaveBeenCalledWith(1);
       expect(res.statusCode).toBe(200);
       expect(res.body).toEqual({
         success: true,
-        data: userPosition,
+        data: {
+          ...userPosition,
+          points_this_week: 42,
+        },
       });
     });
 

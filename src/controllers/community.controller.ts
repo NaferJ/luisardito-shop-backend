@@ -1,8 +1,10 @@
 import type { Request, Response } from "express";
 import CommunityService from "../services/community.service";
+import CommunityRailService from "../services/communityRail.service";
 import {
   listPostsQuerySchema,
   newPostsCountQuerySchema,
+  communityRailLimitQuerySchema,
 } from "../schemas/community.schema";
 import asyncHandler from "../utils/asyncHandler";
 import AppError from "../utils/AppError";
@@ -39,6 +41,35 @@ const getNewPostsCount = asyncHandler(async (req: Request, res: Response) => {
   );
   res.json({ count });
 });
+
+// The rail endpoints share the same optional bounded limit. Express 5 exposes
+// req.query as getter-only, so parse it here just like the feed endpoints.
+function parseRailLimit(query: Request["query"]): number {
+  const parsed = communityRailLimitQuerySchema.safeParse(query);
+  if (!parsed.success) {
+    const message = parsed.error.issues.map((issue) => issue.message).join(" ");
+    throw new AppError(message, 400, { issues: parsed.error.issues });
+  }
+  return parsed.data.limit ?? 5;
+}
+
+const listRecentRedemptions = asyncHandler(
+  async (req: Request, res: Response) => {
+    const redemptions = await CommunityRailService.listRecentRedemptions(
+      parseRailLimit(req.query)
+    );
+    res.json(redemptions);
+  }
+);
+
+const listWeeklyTopEarners = asyncHandler(
+  async (req: Request, res: Response) => {
+    const earners = await CommunityRailService.listWeeklyTopEarners(
+      parseRailLimit(req.query)
+    );
+    res.json(earners);
+  }
+);
 
 const createPost = asyncHandler(async (req: Request, res: Response) => {
   const post = await CommunityService.createPost(req.user.id, req.body);
@@ -146,6 +177,8 @@ const setCommentPinned = asyncHandler(async (req: Request, res: Response) => {
 export = {
   listPosts,
   getNewPostsCount,
+  listRecentRedemptions,
+  listWeeklyTopEarners,
   createPost,
   getPost,
   votePoll,

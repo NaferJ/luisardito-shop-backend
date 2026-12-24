@@ -4,6 +4,7 @@ import KickUserTracking from "../models/kickUserTracking.model";
 import DiscordUserLink from "../models/discordUserLink.model";
 import { UserWatchtime } from "../models";
 import { sequelize } from "../models/database";
+import PointsLedgerService from "./pointsLedger.service";
 import logger from "../utils/logger";
 import { Op } from "sequelize";
 import type { Transaction } from "sequelize";
@@ -229,6 +230,14 @@ async function enrichUserWithDiscordInfo(
 }
 
 class LeaderboardService {
+  /**
+   * Sums the user's positive earned ledger entries in the rolling last 7 days.
+   * Shared with the community rail so both surfaces use the same definition.
+   */
+  async getWeeklyEarnedPoints(userId: number): Promise<number> {
+    return PointsLedgerService.sumWeeklyEarnedPoints(userId);
+  }
+
   /**
    * Gets the current leaderboard with position change indicators
    * @param options - Query options

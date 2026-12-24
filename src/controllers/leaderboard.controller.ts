@@ -77,11 +77,14 @@ const getStats = asyncHandler(async (_req: Request, res: Response) => {
 const getMyPosition = asyncHandler(async (req: Request, res: Response) => {
   const userId = req.user.id; // Comes from the auth middleware
 
-  const result = await leaderboardService.getLeaderboard({
-    limit: 1,
-    offset: 0,
-    userId,
-  });
+  const [result, pointsThisWeek] = await Promise.all([
+    leaderboardService.getLeaderboard({
+      limit: 1,
+      offset: 0,
+      userId,
+    }),
+    leaderboardService.getWeeklyEarnedPoints(userId),
+  ]);
 
   if (!result.user_position) {
     return res.json({
@@ -93,7 +96,10 @@ const getMyPosition = asyncHandler(async (req: Request, res: Response) => {
 
   res.json({
     success: true,
-    data: result.user_position,
+    data: {
+      ...result.user_position,
+      points_this_week: pointsThisWeek,
+    },
   });
 });
 

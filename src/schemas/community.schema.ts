@@ -113,6 +113,10 @@ const newPostsCountQuerySchema = z.object({
     }),
 });
 
+const communityRailLimitQuerySchema = z.object({
+  limit: z.coerce.number().int().min(1).max(20).optional(),
+});
+
 const postIdParamSchema = z.object({
   id: z.coerce
     .number({ message: "id must be a number" })
@@ -140,6 +144,7 @@ export {
   updateCommentSchema,
   listPostsQuerySchema,
   newPostsCountQuerySchema,
+  communityRailLimitQuerySchema,
   postIdParamSchema,
   hideSchema,
   pinSchema,
