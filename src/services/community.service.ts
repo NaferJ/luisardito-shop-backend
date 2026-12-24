@@ -5,6 +5,9 @@ import {
   CommunityPost,
   CommunityComment,
   CommunityLike,
+  CommunityPoll,
+  CommunityPollOption,
+  CommunityPollVote,
   Usuario,
   Rol,
   Permiso,
@@ -14,6 +17,8 @@ import type {
   CommunityFeedSort,
   CommunityLikeTarget,
   CommunityMediaItem,
+  CommunityPollDTO,
+  CommunityPollInput,
 } from "../types/community.types";
 import { getRedisClient } from "../config/redis.config";
 import NotificacionService from "./notificacion.service";
@@ -89,6 +94,7 @@ interface PostDTO {
   actualizado: Date;
   edited_at: Date | null;
   viewer_liked: boolean;
+  poll: CommunityPollDTO | null;
 }
 
 interface PostDetailDTO extends PostDTO {
@@ -114,6 +120,7 @@ interface CreatePostData {
   title?: string;
   body: string;
   media?: CommunityMediaItem[];
+  poll?: CommunityPollInput;
 }
 
 interface UpdatePostData {
@@ -121,10 +128,15 @@ interface UpdatePostData {
   body?: string;
 }
 
+interface PollVoteState {
+  countsByOption: Map<number, number>;
+  viewerVoteByPoll: Map<number, number>;
+}
+
 // Literal-included attributes are not declared model fields, so read them
 // via getDataValue on real rows and fall back to plain properties in tests.
 function numericAttr(
-  row: CommunityPost | CommunityComment,
+  row: CommunityPost | CommunityComment | CommunityPollVote,
   key: string
 ): number {
   const record = row as unknown as Record<string, unknown> & {
@@ -262,10 +274,126 @@ function buildCommentTree(flat: CommentDTO[]): CommentDTO[] {
   return tree;
 }
 
+function sortedPollOptions(poll: CommunityPoll): CommunityPollOption[] {
+  return [...(poll.options ?? [])].sort((a, b) => a.position - b.position);
+}
+
+function isPollExpired(poll: CommunityPoll): boolean {
+  return poll.ends_at.getTime() <= Date.now();
+}
+
+function toPollDTO(
+  poll: CommunityPoll,
+  voteState: PollVoteState
+): CommunityPollDTO {
+  const viewerVote = voteState.viewerVoteByPoll.get(poll.id) ?? null;
+  const expired = isPollExpired(poll);
+  const revealResults = expired || viewerVote !== null;
+  const options = sortedPollOptions(poll);
+  const totalCount = options.reduce(
+    (sum, option) => sum + (voteState.countsByOption.get(option.id) ?? 0),
+    0
+  );
+
+  return {
+    id: poll.id,
+    ends_at: poll.ends_at,
+    total_votes: revealResults ? totalCount : null,
+    expired,
+    options: options.map((option) => ({
+      id: option.id,
+      label: option.label,
+      position: option.position,
+      votes: revealResults
+        ? (voteState.countsByOption.get(option.id) ?? 0)
+        : null,
+    })),
+    viewer_vote: viewerVote,
+  };
+}
+
+// Batched poll lookup for a page of posts. The nested options include is a
+// constant-cost query set, unlike one query per post.
+async function fetchPollsByPost(
+  postIds: number[]
+): Promise<Map<number, CommunityPoll>> {
+  const pollsByPost = new Map<number, CommunityPoll>();
+  if (postIds.length === 0) return pollsByPost;
+
+  const polls = await CommunityPoll.findAll({
+    where: { post_id: { [Op.in]: postIds } },
+    include: [{ model: CommunityPollOption, as: "options" }],
+  });
+  for (const poll of polls) {
+    pollsByPost.set(poll.post_id, poll);
+  }
+  return pollsByPost;
+}
+
+// Vote totals and the viewer's own votes are fetched in two batched queries
+// for the whole page. Per-option counts are aggregated in SQL and summed in
+// memory only for the handful of options already present in the result set.
+async function fetchPollVoteState(
+  viewerId: number | null,
+  polls: CommunityPoll[]
+): Promise<PollVoteState> {
+  const voteState: PollVoteState = {
+    countsByOption: new Map<number, number>(),
+    viewerVoteByPoll: new Map<number, number>(),
+  };
+  const pollIds = polls.map((poll) => poll.id);
+  const optionIds = polls.flatMap((poll) =>
+    (poll.options ?? []).map((option) => option.id)
+  );
+
+  const countRowsPromise: Promise<CommunityPollVote[]> =
+    optionIds.length > 0
+      ? CommunityPollVote.findAll({
+          attributes: [
+            "option_id",
+            [sequelize.fn("COUNT", sequelize.col("id")), "votes"],
+          ],
+          where: { option_id: { [Op.in]: optionIds } },
+          group: ["option_id"],
+        })
+      : Promise.resolve([]);
+  const viewerRowsPromise: Promise<CommunityPollVote[]> =
+    viewerId && pollIds.length > 0
+      ? CommunityPollVote.findAll({
+          attributes: ["poll_id", "option_id"],
+          where: {
+            usuario_id: viewerId,
+            poll_id: { [Op.in]: pollIds },
+          },
+        })
+      : Promise.resolve([]);
+
+  const [countRows, viewerRows] = await Promise.all([
+    countRowsPromise,
+    viewerRowsPromise,
+  ]);
+  for (const row of countRows) {
+    voteState.countsByOption.set(row.option_id, numericAttr(row, "votes"));
+  }
+  for (const row of viewerRows) {
+    voteState.viewerVoteByPoll.set(row.poll_id, row.option_id);
+  }
+  return voteState;
+}
+
 function toPostDTO(
   row: CommunityPost,
-  extras: { viewerLiked: boolean; topComment: TopCommentDTO | null }
+  extras: {
+    viewerLiked: boolean;
+    topComment: TopCommentDTO | null;
+    poll: CommunityPoll | null;
+    pollVoteState?: PollVoteState;
+  }
 ): PostDTO {
+  const pollVoteState = extras.pollVoteState ?? {
+    countsByOption: new Map<number, number>(),
+    viewerVoteByPoll: new Map<number, number>(),
+  };
   return {
     id: row.id,
     title: row.title,
@@ -282,6 +410,7 @@ function toPostDTO(
     actualizado: row.actualizado,
     edited_at: row.edited_at ?? null,
     viewer_liked: extras.viewerLiked,
+    poll: extras.poll ? toPollDTO(extras.poll, pollVoteState) : null,
   };
 }
 
@@ -394,14 +523,19 @@ async function fetchPostDTO(
     throw new AppError("Post not found", 404);
   }
 
-  const [likedIds, topComments] = await Promise.all([
+  const [likedIds, topComments, pollsByPost] = await Promise.all([
     fetchLikedTargets(viewerId, "post", [post.id]),
     fetchTopCommentsByPost([post.id]),
+    fetchPollsByPost([post.id]),
   ]);
+  const poll = pollsByPost.get(post.id) ?? null;
+  const pollVoteState = await fetchPollVoteState(viewerId, poll ? [poll] : []);
 
   return toPostDTO(post, {
     viewerLiked: likedIds.has(post.id),
     topComment: topComments.get(post.id) ?? null,
+    poll,
+    pollVoteState,
   });
 }
 
@@ -469,15 +603,21 @@ async function listPosts(
   ]);
 
   const postIds = rows.map((row) => row.id);
-  const [likedIds, topComments] = await Promise.all([
+  const [likedIds, topComments, pollsByPost] = await Promise.all([
     fetchLikedTargets(viewerId, "post", postIds),
     fetchTopCommentsByPost(postIds),
+    fetchPollsByPost(postIds),
+  ]);
+  const pollVoteState = await fetchPollVoteState(viewerId, [
+    ...pollsByPost.values(),
   ]);
 
   const posts = rows.map((row) =>
     toPostDTO(row, {
       viewerLiked: likedIds.has(row.id),
       topComment: topComments.get(row.id) ?? null,
+      poll: pollsByPost.get(row.id) ?? null,
+      pollVoteState,
     })
   );
 
@@ -542,10 +682,13 @@ async function getPost(
   });
 
   const commentIds = commentRows.map((row) => row.id);
-  const [postLikedIds, commentLikedIds] = await Promise.all([
+  const [postLikedIds, commentLikedIds, pollsByPost] = await Promise.all([
     fetchLikedTargets(viewerId, "post", [post.id]),
     fetchLikedTargets(viewerId, "comment", commentIds),
+    fetchPollsByPost([post.id]),
   ]);
+  const poll = pollsByPost.get(post.id) ?? null;
+  const pollVoteState = await fetchPollVoteState(viewerId, poll ? [poll] : []);
 
   const viewCounted = await trackPostView(post.id, viewerId, viewerIp);
 
@@ -565,6 +708,8 @@ async function getPost(
   const dto = toPostDTO(post, {
     viewerLiked: postLikedIds.has(post.id),
     topComment: topCommentRow ? toTopCommentDTO(topCommentRow) : null,
+    poll,
+    pollVoteState,
   });
   if (viewCounted) {
     dto.view_count += 1;
@@ -584,13 +729,88 @@ async function createPost(
 ): Promise<PostDTO> {
   // Moderation scan (pending_review) is handled by a later feature (#89);
   // posts are created as visible for now.
-  const post = await CommunityPost.create({
+  const postValues = {
     usuario_id: userId,
     title: data.title ?? null,
     body: data.body,
     media: data.media ?? null,
-    status: "visible",
+    status: "visible" as const,
+  };
+
+  if (!data.poll) {
+    const post = await CommunityPost.create(postValues);
+    return fetchPostDTO(post.id, userId);
+  }
+
+  // The post, poll, and options are one logical write: a partial poll post
+  // must never be visible if any insert fails.
+  const postId = await sequelize.transaction(async (transaction) => {
+    const post = await CommunityPost.create(postValues, { transaction });
+    const endsAt = new Date(
+      Date.now() + data.poll.duration_hours * 60 * 60 * 1000
+    );
+    const poll = await CommunityPoll.create(
+      {
+        post_id: post.id,
+        ends_at: endsAt,
+      },
+      { transaction }
+    );
+    await CommunityPollOption.bulkCreate(
+      data.poll.options.map((label, index) => ({
+        poll_id: poll.id,
+        label,
+        position: index + 1,
+      })),
+      { transaction }
+    );
+    return post.id;
   });
+
+  return fetchPostDTO(postId, userId);
+}
+
+async function votePoll(
+  postId: number,
+  userId: number,
+  optionId: number
+): Promise<PostDTO> {
+  const post = await CommunityPost.findByPk(postId);
+  if (post?.status !== "visible") {
+    throw new AppError("Post not found", 404);
+  }
+
+  const pollsByPost = await fetchPollsByPost([post.id]);
+  const poll = pollsByPost.get(post.id);
+  if (!poll) {
+    throw new AppError("Poll not found", 404);
+  }
+  if (isPollExpired(poll)) {
+    throw new AppError("Poll has expired", 409);
+  }
+  if (!(poll.options ?? []).some((option) => option.id === optionId)) {
+    throw new AppError("Option does not belong to this poll", 400);
+  }
+
+  const existingVote = await CommunityPollVote.findOne({
+    where: { poll_id: poll.id, usuario_id: userId },
+  });
+  if (existingVote) {
+    throw new AppError("User has already voted in this poll", 409);
+  }
+
+  try {
+    await CommunityPollVote.create({
+      poll_id: poll.id,
+      option_id: optionId,
+      usuario_id: userId,
+    });
+  } catch (error) {
+    // The unique (poll_id, usuario_id) index is the concurrency guard: when
+    // two simultaneous first votes race, exactly one insert can win.
+    if (!(error instanceof UniqueConstraintError)) throw error;
+    throw new AppError("User has already voted in this poll", 409);
+  }
 
   return fetchPostDTO(post.id, userId);
 }
@@ -939,6 +1159,7 @@ const CommunityService = {
   countNewPosts,
   getPost,
   createPost,
+  votePoll,
   createComment,
   toggleLike,
   removePost,

@@ -54,6 +54,15 @@ const getPost = asyncHandler(async (req: Request, res: Response) => {
   res.json(post);
 });
 
+const votePoll = asyncHandler(async (req: Request, res: Response) => {
+  const post = await CommunityService.votePoll(
+    Number(req.params.id),
+    req.user.id,
+    req.body.option_id
+  );
+  res.json(post);
+});
+
 const createComment = asyncHandler(async (req: Request, res: Response) => {
   const comment = await CommunityService.createComment(
     Number(req.params.id),
@@ -139,6 +148,7 @@ export = {
   getNewPostsCount,
   createPost,
   getPost,
+  votePoll,
   createComment,
   likePost,
   likeComment,

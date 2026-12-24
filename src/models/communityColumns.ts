@@ -4,22 +4,26 @@ import type { ModelAttributeColumnOptions, ModelOptions } from "sequelize";
 // Column definitions shared by the community_* models. Kept here so the
 // models do not duplicate the same attribute blocks (Sonar duplication).
 // `satisfies` preserves the literal keys so Model.init sees the columns.
-export const communitySharedColumns = {
+export const communityBaseColumns = {
   id: {
     type: DataTypes.INTEGER,
     primaryKey: true,
     autoIncrement: true,
-  },
-  usuario_id: {
-    type: DataTypes.INTEGER,
-    allowNull: false,
-    references: { model: "usuarios", key: "id" },
   },
   creado: {
     type: DataTypes.DATE,
   },
   actualizado: {
     type: DataTypes.DATE,
+  },
+} satisfies Record<string, ModelAttributeColumnOptions>;
+
+export const communitySharedColumns = {
+  ...communityBaseColumns,
+  usuario_id: {
+    type: DataTypes.INTEGER,
+    allowNull: false,
+    references: { model: "usuarios", key: "id" },
   },
 } satisfies Record<string, ModelAttributeColumnOptions>;
 

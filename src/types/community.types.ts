@@ -15,3 +15,24 @@ export interface CommunityMediaItem {
 export type CommunityLikeTarget = "post" | "comment";
 
 export type CommunityFeedSort = "new" | "top" | "hot";
+
+export interface CommunityPollInput {
+  options: string[];
+  duration_hours: number;
+}
+
+export interface CommunityPollOptionDTO {
+  id: number;
+  label: string;
+  position: number;
+  votes: number | null;
+}
+
+export interface CommunityPollDTO {
+  id: number;
+  ends_at: Date;
+  total_votes: number | null;
+  expired: boolean;
+  options: CommunityPollOptionDTO[];
+  viewer_vote: number | null;
+}

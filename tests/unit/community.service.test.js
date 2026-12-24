@@ -22,6 +22,18 @@ jest.mock("../../src/models", () => ({
     destroy: jest.fn(),
     count: jest.fn(),
   },
+  CommunityPoll: {
+    findAll: jest.fn(),
+    create: jest.fn(),
+  },
+  CommunityPollOption: {
+    bulkCreate: jest.fn(),
+  },
+  CommunityPollVote: {
+    findAll: jest.fn(),
+    findOne: jest.fn(),
+    create: jest.fn(),
+  },
   Usuario: { findByPk: jest.fn() },
   Rol: {},
   Permiso: { findAll: jest.fn() },
@@ -47,6 +59,9 @@ const {
   CommunityPost,
   CommunityComment,
   CommunityLike,
+  CommunityPoll,
+  CommunityPollOption,
+  CommunityPollVote,
   Permiso,
 } = require("../../src/models");
 const NotificacionService = require("../../src/services/notificacion.service");
@@ -54,6 +69,10 @@ const service = require("../../src/services/community.service");
 const { sequelize } = require("../../src/models/database");
 const AppError = require("../../src/utils/AppError");
 const { Op, UniqueConstraintError } = require("sequelize");
+
+// Service transactions are unit-tested by the writes inside their callbacks;
+// no test should open a real database transaction.
+jest.spyOn(sequelize, "transaction").mockImplementation(async (cb) => cb({}));
 
 function makePost(overrides = {}) {
   return {
@@ -121,11 +140,41 @@ function makeUser(overrides = {}) {
   };
 }
 
+function makePollOption(overrides = {}) {
+  return {
+    id: 11,
+    poll_id: 30,
+    label: "Yes",
+    position: 1,
+    creado: new Date("2026-09-28T10:00:00Z"),
+    actualizado: new Date("2026-09-28T10:00:00Z"),
+    ...overrides,
+  };
+}
+
+function makePoll(overrides = {}) {
+  return {
+    id: 30,
+    post_id: 1,
+    ends_at: new Date("2099-01-01T00:00:00Z"),
+    creado: new Date("2026-09-28T10:00:00Z"),
+    actualizado: new Date("2026-09-28T10:00:00Z"),
+    options: [
+      makePollOption(),
+      makePollOption({ id: 12, label: "No", position: 2 }),
+    ],
+    ...overrides,
+  };
+}
+
 describe("community.service", () => {
   beforeEach(() => {
     jest.clearAllMocks();
     mockRedisSet.mockResolvedValue("OK");
     mockRedisDel.mockResolvedValue(1);
+    CommunityPoll.findAll.mockResolvedValue([]);
+    CommunityPollVote.findAll.mockResolvedValue([]);
+    CommunityLike.findAll.mockResolvedValue([]);
   });
 
   // ---------- buildFeedOrder ----------
@@ -337,6 +386,112 @@ describe("community.service", () => {
         author: { id: 9, nickname: "author", avatar: null },
       });
     });
+
+    test("guest feed includes a poll with counts hidden before voting", async () => {
+      CommunityPost.count.mockResolvedValue(1);
+      CommunityPost.findAll.mockResolvedValue([makePost()]);
+      CommunityComment.findAll.mockResolvedValue([]);
+      CommunityPoll.findAll.mockResolvedValue([makePoll()]);
+
+      const result = await service.listPosts({ viewerId: null });
+
+      expect(result.posts[0].poll).toMatchObject({
+        id: 30,
+        expired: false,
+        total_votes: null,
+        viewer_vote: null,
+      });
+      expect(result.posts[0].poll.options).toEqual([
+        expect.objectContaining({ id: 11, label: "Yes", votes: null }),
+        expect.objectContaining({ id: 12, label: "No", votes: null }),
+      ]);
+    });
+
+    test("a viewer who voted sees their vote and the aggregated results", async () => {
+      CommunityPost.count.mockResolvedValue(1);
+      CommunityPost.findAll.mockResolvedValue([makePost()]);
+      CommunityComment.findAll.mockResolvedValue([]);
+      CommunityPoll.findAll.mockResolvedValue([
+        makePoll({
+          options: [
+            makePollOption({ id: 12, label: "No", position: 2 }),
+            makePollOption({ id: 11, label: "Yes", position: 1 }),
+          ],
+        }),
+      ]);
+      CommunityPollVote.findAll.mockImplementation((query) => {
+        if (query.group) {
+          return Promise.resolve([
+            { option_id: 11, votes: 3 },
+            { option_id: 12, votes: 2 },
+          ]);
+        }
+        return Promise.resolve([{ poll_id: 30, option_id: 12 }]);
+      });
+
+      const result = await service.listPosts({ viewerId: 2 });
+
+      expect(result.posts[0].poll.total_votes).toBe(5);
+      expect(result.posts[0].poll.viewer_vote).toBe(12);
+      expect(result.posts[0].poll.options).toEqual([
+        expect.objectContaining({ id: 11, position: 1, votes: 3 }),
+        expect.objectContaining({ id: 12, position: 2, votes: 2 }),
+      ]);
+    });
+
+    test("an expired poll reveals results to a viewer who never voted", async () => {
+      CommunityPost.count.mockResolvedValue(1);
+      CommunityPost.findAll.mockResolvedValue([makePost()]);
+      CommunityComment.findAll.mockResolvedValue([]);
+      CommunityPoll.findAll.mockResolvedValue([
+        makePoll({ ends_at: new Date("2020-01-01T00:00:00Z") }),
+      ]);
+      CommunityPollVote.findAll.mockImplementation((query) => {
+        if (query.group) {
+          return Promise.resolve([{ option_id: 11, votes: "4" }]);
+        }
+        return Promise.resolve([]);
+      });
+
+      const result = await service.listPosts({ viewerId: 2 });
+
+      expect(result.posts[0].poll).toMatchObject({
+        expired: true,
+        total_votes: 4,
+        viewer_vote: null,
+      });
+      expect(result.posts[0].poll.options).toEqual([
+        expect.objectContaining({ id: 11, votes: 4 }),
+        expect.objectContaining({ id: 12, votes: 0 }),
+      ]);
+    });
+
+    test("poll data for a page is fetched in batched queries, not per post", async () => {
+      CommunityPost.count.mockResolvedValue(2);
+      CommunityPost.findAll.mockResolvedValue([
+        makePost({ id: 1 }),
+        makePost({ id: 2 }),
+      ]);
+      CommunityComment.findAll.mockResolvedValue([]);
+      CommunityPoll.findAll.mockResolvedValue([
+        makePoll({ id: 30, post_id: 1 }),
+        makePoll({
+          id: 31,
+          post_id: 2,
+          options: [
+            makePollOption({ id: 21, poll_id: 31, position: 1 }),
+            makePollOption({ id: 22, poll_id: 31, position: 2 }),
+          ],
+        }),
+      ]);
+
+      await service.listPosts({ viewerId: 2 });
+
+      expect(CommunityPoll.findAll).toHaveBeenCalledTimes(1);
+      expect(CommunityPollVote.findAll).toHaveBeenCalledTimes(2);
+      const pollWhere = CommunityPoll.findAll.mock.calls[0][0].where;
+      expect(pollWhere.post_id[Op.in]).toEqual([1, 2]);
+    });
   });
 
   // ---------- createPost ----------
@@ -372,6 +527,195 @@ describe("community.service", () => {
       expect(CommunityPost.create).toHaveBeenCalledWith(
         expect.objectContaining({ title: "A title" })
       );
+    });
+
+    test("creates a poll and its options in one transaction", async () => {
+      jest
+        .spyOn(sequelize, "transaction")
+        .mockImplementation(async (cb) => cb({}));
+      CommunityPost.create.mockResolvedValue({ id: 1 });
+      CommunityPoll.create.mockResolvedValue({ id: 30 });
+      CommunityPollOption.bulkCreate.mockResolvedValue([]);
+      mockFetchPostDTO(makePost());
+      CommunityPoll.findAll.mockResolvedValue([makePoll()]);
+
+      const before = Date.now();
+      const result = await service.createPost(9, {
+        body: "Which reward first?",
+        poll: {
+          options: ["Emotes", "Sound effects", "Badges"],
+          duration_hours: 24,
+        },
+      });
+      const after = Date.now();
+
+      expect(sequelize.transaction).toHaveBeenCalledTimes(1);
+      expect(CommunityPost.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          usuario_id: 9,
+          body: "Which reward first?",
+          status: "visible",
+        }),
+        { transaction: {} }
+      );
+      expect(CommunityPoll.create).toHaveBeenCalledTimes(1);
+      const [pollValues, pollOptions] = CommunityPoll.create.mock.calls[0];
+      expect(pollValues.post_id).toBe(1);
+      expect(pollValues.ends_at.getTime()).toBeGreaterThanOrEqual(
+        before + 24 * 60 * 60 * 1000
+      );
+      expect(pollValues.ends_at.getTime()).toBeLessThanOrEqual(
+        after + 24 * 60 * 60 * 1000
+      );
+      expect(pollOptions).toEqual({ transaction: {} });
+      expect(CommunityPollOption.bulkCreate).toHaveBeenCalledWith(
+        [
+          { poll_id: 30, label: "Emotes", position: 1 },
+          { poll_id: 30, label: "Sound effects", position: 2 },
+          { poll_id: 30, label: "Badges", position: 3 },
+        ],
+        { transaction: {} }
+      );
+      expect(result.poll).toMatchObject({
+        id: 30,
+        expired: false,
+        total_votes: null,
+        viewer_vote: null,
+      });
+    });
+
+    test("a plain post is created without opening a transaction", async () => {
+      CommunityPost.create.mockResolvedValue({ id: 1 });
+      mockFetchPostDTO(makePost());
+
+      await service.createPost(9, { body: "hello" });
+
+      expect(sequelize.transaction).not.toHaveBeenCalled();
+      expect(CommunityPoll.create).not.toHaveBeenCalled();
+      expect(CommunityPollOption.bulkCreate).not.toHaveBeenCalled();
+    });
+  });
+
+  // ---------- votePoll ----------
+  describe("votePoll", () => {
+    function mockPostWithPoll(poll = makePoll()) {
+      CommunityPost.findByPk.mockResolvedValue(makePost());
+      CommunityPoll.findAll.mockResolvedValue([poll]);
+      CommunityComment.findAll.mockResolvedValue([]);
+    }
+
+    test("creates the vote and returns the post with revealed results", async () => {
+      mockPostWithPoll();
+      CommunityPollVote.findOne.mockResolvedValue(null);
+      CommunityPollVote.create.mockResolvedValue({ id: 99 });
+      CommunityPollVote.findAll.mockImplementation((query) => {
+        if (query.group) {
+          return Promise.resolve([{ option_id: 11, votes: 1 }]);
+        }
+        return Promise.resolve([{ poll_id: 30, option_id: 11 }]);
+      });
+
+      const result = await service.votePoll(1, 2, 11);
+
+      expect(CommunityPollVote.create).toHaveBeenCalledWith({
+        poll_id: 30,
+        option_id: 11,
+        usuario_id: 2,
+      });
+      expect(result.poll).toMatchObject({
+        id: 30,
+        total_votes: 1,
+        viewer_vote: 11,
+        expired: false,
+      });
+      expect(result.poll.options).toEqual([
+        expect.objectContaining({ id: 11, votes: 1 }),
+        expect.objectContaining({ id: 12, votes: 0 }),
+      ]);
+    });
+
+    test("an existing vote is final -> 409 and no second insert", async () => {
+      mockPostWithPoll();
+      CommunityPollVote.findOne.mockResolvedValue({
+        poll_id: 30,
+        option_id: 12,
+        usuario_id: 2,
+      });
+
+      await expect(service.votePoll(1, 2, 11)).rejects.toMatchObject({
+        statusCode: 409,
+        message: "User has already voted in this poll",
+      });
+      expect(CommunityPollVote.create).not.toHaveBeenCalled();
+    });
+
+    test("unique-constraint race is converted to a final-vote 409", async () => {
+      mockPostWithPoll();
+      CommunityPollVote.findOne.mockResolvedValue(null);
+      CommunityPollVote.create.mockRejectedValue(
+        new UniqueConstraintError({ message: "duplicate", errors: [] })
+      );
+
+      await expect(service.votePoll(1, 2, 11)).rejects.toMatchObject({
+        statusCode: 409,
+        message: "User has already voted in this poll",
+      });
+    });
+
+    test("non-unique vote insert errors propagate instead of becoming a 409", async () => {
+      mockPostWithPoll();
+      CommunityPollVote.findOne.mockResolvedValue(null);
+      const databaseError = new Error("database unavailable");
+      CommunityPollVote.create.mockRejectedValue(databaseError);
+
+      await expect(service.votePoll(1, 2, 11)).rejects.toBe(databaseError);
+    });
+
+    test("expired poll rejects the vote -> 409", async () => {
+      mockPostWithPoll(makePoll({ ends_at: new Date("2020-01-01T00:00:00Z") }));
+
+      await expect(service.votePoll(1, 2, 11)).rejects.toMatchObject({
+        statusCode: 409,
+        message: "Poll has expired",
+      });
+      expect(CommunityPollVote.findOne).not.toHaveBeenCalled();
+      expect(CommunityPollVote.create).not.toHaveBeenCalled();
+    });
+
+    test("option outside this poll -> 400", async () => {
+      mockPostWithPoll();
+
+      await expect(service.votePoll(1, 2, 99)).rejects.toMatchObject({
+        statusCode: 400,
+        message: "Option does not belong to this poll",
+      });
+      expect(CommunityPollVote.create).not.toHaveBeenCalled();
+    });
+
+    test("missing or hidden post -> 404", async () => {
+      CommunityPost.findByPk.mockResolvedValue(null);
+      await expect(service.votePoll(99, 2, 11)).rejects.toMatchObject({
+        statusCode: 404,
+        message: "Post not found",
+      });
+
+      CommunityPost.findByPk.mockResolvedValue(makePost({ status: "hidden" }));
+      await expect(service.votePoll(1, 2, 11)).rejects.toMatchObject({
+        statusCode: 404,
+        message: "Post not found",
+      });
+      expect(CommunityPollVote.create).not.toHaveBeenCalled();
+    });
+
+    test("post without a poll -> 404", async () => {
+      CommunityPost.findByPk.mockResolvedValue(makePost());
+      CommunityPoll.findAll.mockResolvedValue([]);
+
+      await expect(service.votePoll(1, 2, 11)).rejects.toMatchObject({
+        statusCode: 404,
+        message: "Poll not found",
+      });
+      expect(CommunityPollVote.create).not.toHaveBeenCalled();
     });
   });
 
@@ -609,6 +953,23 @@ describe("community.service", () => {
       const result = await service.getPost(1, null, "5.6.7.8");
 
       expect(result.top_comment.id).toBe(5);
+    });
+
+    test("post detail includes the poll shape", async () => {
+      CommunityPost.findByPk.mockResolvedValue(makePost());
+      CommunityComment.findAll.mockResolvedValue([]);
+      CommunityPoll.findAll.mockResolvedValue([makePoll()]);
+
+      const result = await service.getPost(1, null, "5.6.7.8");
+
+      expect(result.poll).toMatchObject({
+        id: 30,
+        ends_at: new Date("2099-01-01T00:00:00Z"),
+        expired: false,
+        total_votes: null,
+        viewer_vote: null,
+      });
+      expect(result.poll.options).toHaveLength(2);
     });
   });
 
