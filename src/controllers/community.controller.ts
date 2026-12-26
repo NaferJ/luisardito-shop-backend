@@ -3,6 +3,7 @@ import CommunityService from "../services/community.service";
 import CommunityRailService from "../services/communityRail.service";
 import {
   listPostsQuerySchema,
+  savedPostsQuerySchema,
   newPostsCountQuerySchema,
   communityRailLimitQuerySchema,
 } from "../schemas/community.schema";
@@ -24,6 +25,22 @@ const listPosts = asyncHandler(async (req: Request, res: Response) => {
     page: parsed.data.page ?? 1,
     limit: parsed.data.limit ?? 20,
     viewerId: req.user ? req.user.id : null,
+  });
+  res.json(result);
+});
+
+// Same getter-only req.query limitation as the feed: validate here.
+const listSavedPosts = asyncHandler(async (req: Request, res: Response) => {
+  const parsed = savedPostsQuerySchema.safeParse(req.query);
+  if (!parsed.success) {
+    const message = parsed.error.issues.map((issue) => issue.message).join(" ");
+    throw new AppError(message, 400, { issues: parsed.error.issues });
+  }
+
+  const result = await CommunityService.listSavedPosts({
+    page: parsed.data.page ?? 1,
+    limit: parsed.data.limit ?? 20,
+    userId: req.user.id,
   });
   res.json(result);
 });
@@ -131,6 +148,14 @@ const likePost = asyncHandler(async (req: Request, res: Response) => {
   res.json(result);
 });
 
+const savePost = asyncHandler(async (req: Request, res: Response) => {
+  const result = await CommunityService.toggleSave(
+    req.user.id,
+    Number(req.params.id)
+  );
+  res.json(result);
+});
+
 const likeComment = asyncHandler(async (req: Request, res: Response) => {
   const result = await CommunityService.toggleLike(
     req.user.id,
@@ -176,6 +201,7 @@ const setCommentPinned = asyncHandler(async (req: Request, res: Response) => {
 
 export = {
   listPosts,
+  listSavedPosts,
   getNewPostsCount,
   listRecentRedemptions,
   listWeeklyTopEarners,
@@ -184,6 +210,7 @@ export = {
   votePoll,
   createComment,
   likePost,
+  savePost,
   likeComment,
   removePost,
   removeComment,

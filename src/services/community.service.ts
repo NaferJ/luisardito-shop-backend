@@ -5,6 +5,7 @@ import {
   CommunityPost,
   CommunityComment,
   CommunityLike,
+  CommunitySave,
   CommunityPoll,
   CommunityPollOption,
   CommunityPollVote,
@@ -116,6 +117,7 @@ interface PostDTO {
   status: string;
   view_count: number;
   like_count: number;
+  save_count: number;
   comment_count: number;
   top_comment: TopCommentDTO | null;
   author: AuthorDTO | null;
@@ -123,6 +125,7 @@ interface PostDTO {
   actualizado: Date;
   edited_at: Date | null;
   viewer_liked: boolean;
+  viewer_saved: boolean;
   poll: CommunityPollDTO | null;
 }
 
@@ -145,6 +148,12 @@ interface ListPostsResult {
   pages: number;
 }
 
+interface ListSavedPostsOptions {
+  page?: number;
+  limit?: number;
+  userId: number;
+}
+
 interface CreatePostData {
   title?: string;
   body: string;
@@ -165,7 +174,7 @@ interface PollVoteState {
 // Literal-included attributes are not declared model fields, so read them
 // via getDataValue on real rows and fall back to plain properties in tests.
 function numericAttr(
-  row: CommunityPost | CommunityComment | CommunityPollVote,
+  row: CommunityPost | CommunityComment | CommunityPollVote | CommunitySave,
   key: string
 ): number {
   const record = row as unknown as Record<string, unknown> & {
@@ -430,6 +439,8 @@ function toPostDTO(
   row: CommunityPost,
   extras: {
     viewerLiked: boolean;
+    viewerSaved: boolean;
+    saveCount: number;
     topComment: TopCommentDTO | null;
     poll: CommunityPoll | null;
     pollVoteState?: PollVoteState;
@@ -450,6 +461,7 @@ function toPostDTO(
     status: row.status,
     view_count: row.view_count,
     like_count: numericAttr(row, "like_count"),
+    save_count: extras.saveCount,
     comment_count: numericAttr(row, "comment_count"),
     top_comment: extras.topComment,
     author: toAuthorDTO(row.author),
@@ -457,6 +469,7 @@ function toPostDTO(
     actualizado: row.actualizado,
     edited_at: row.edited_at ?? null,
     viewer_liked: extras.viewerLiked,
+    viewer_saved: extras.viewerSaved,
     poll: extras.poll ? toPollDTO(extras.poll, pollVoteState) : null,
   };
 }
@@ -518,6 +531,44 @@ async function fetchLikedTargets(
   return new Set(likes.map((like) => like.target_id));
 }
 
+// Batched save counts for a page/detail response: one GROUP BY query no
+// matter how many posts are being serialized.
+async function fetchSaveCountsByPost(
+  postIds: number[]
+): Promise<Map<number, number>> {
+  const countsByPost = new Map<number, number>();
+  if (postIds.length === 0) return countsByPost;
+
+  const rows = await CommunitySave.findAll({
+    attributes: [
+      "post_id",
+      [sequelize.fn("COUNT", sequelize.col("id")), "save_count"],
+    ],
+    where: { post_id: { [Op.in]: postIds } },
+    group: ["post_id"],
+  });
+  for (const row of rows) {
+    countsByPost.set(row.post_id, numericAttr(row, "save_count"));
+  }
+  return countsByPost;
+}
+
+// Batched lookup of which posts the viewer already saved (no N+1).
+async function fetchSavedPostIds(
+  viewerId: number | null,
+  postIds: number[]
+): Promise<Set<number>> {
+  if (!viewerId || postIds.length === 0) return new Set<number>();
+  const saves = await CommunitySave.findAll({
+    attributes: ["post_id"],
+    where: {
+      usuario_id: viewerId,
+      post_id: { [Op.in]: postIds },
+    },
+  });
+  return new Set(saves.map((save) => save.post_id));
+}
+
 // Batched top-comment lookup for a page of posts. Rows come back ordered by
 // like_count DESC then creado ASC, so the first row seen per post is its top
 // comment (oldest wins ties); comments with no likes are ignored.
@@ -570,16 +621,21 @@ async function fetchPostDTO(
     throw new AppError("Post not found", 404);
   }
 
-  const [likedIds, topComments, pollsByPost] = await Promise.all([
-    fetchLikedTargets(viewerId, "post", [post.id]),
-    fetchTopCommentsByPost([post.id]),
-    fetchPollsByPost([post.id]),
-  ]);
+  const [likedIds, savedIds, saveCounts, topComments, pollsByPost] =
+    await Promise.all([
+      fetchLikedTargets(viewerId, "post", [post.id]),
+      fetchSavedPostIds(viewerId, [post.id]),
+      fetchSaveCountsByPost([post.id]),
+      fetchTopCommentsByPost([post.id]),
+      fetchPollsByPost([post.id]),
+    ]);
   const poll = pollsByPost.get(post.id) ?? null;
   const pollVoteState = await fetchPollVoteState(viewerId, poll ? [poll] : []);
 
   return toPostDTO(post, {
     viewerLiked: likedIds.has(post.id),
+    viewerSaved: savedIds.has(post.id),
+    saveCount: saveCounts.get(post.id) ?? 0,
     topComment: topComments.get(post.id) ?? null,
     poll,
     pollVoteState,
@@ -650,11 +706,14 @@ async function listPosts(
   ]);
 
   const postIds = rows.map((row) => row.id);
-  const [likedIds, topComments, pollsByPost] = await Promise.all([
-    fetchLikedTargets(viewerId, "post", postIds),
-    fetchTopCommentsByPost(postIds),
-    fetchPollsByPost(postIds),
-  ]);
+  const [likedIds, savedIds, saveCounts, topComments, pollsByPost] =
+    await Promise.all([
+      fetchLikedTargets(viewerId, "post", postIds),
+      fetchSavedPostIds(viewerId, postIds),
+      fetchSaveCountsByPost(postIds),
+      fetchTopCommentsByPost(postIds),
+      fetchPollsByPost(postIds),
+    ]);
   const pollVoteState = await fetchPollVoteState(viewerId, [
     ...pollsByPost.values(),
   ]);
@@ -662,6 +721,105 @@ async function listPosts(
   const posts = rows.map((row) =>
     toPostDTO(row, {
       viewerLiked: likedIds.has(row.id),
+      viewerSaved: savedIds.has(row.id),
+      saveCount: saveCounts.get(row.id) ?? 0,
+      topComment: topComments.get(row.id) ?? null,
+      poll: pollsByPost.get(row.id) ?? null,
+      pollVoteState,
+    })
+  );
+
+  return {
+    posts,
+    total,
+    page,
+    limit,
+    pages: Math.ceil(total / limit),
+  };
+}
+
+// The viewer's saved posts, ordered by save time rather than post time. The
+// inner join excludes hidden posts without deleting the save rows themselves.
+async function listSavedPosts(
+  options: ListSavedPostsOptions
+): Promise<ListPostsResult> {
+  const page = Math.max(1, options.page ?? 1);
+  const limit = Math.min(Math.max(1, options.limit ?? 20), 50);
+  const userId = options.userId;
+
+  const [total, saveRows] = await Promise.all([
+    CommunitySave.count({
+      where: { usuario_id: userId },
+      include: [
+        {
+          model: CommunityPost,
+          as: "post",
+          required: true,
+          where: { status: "visible" },
+        },
+      ],
+    }),
+    CommunitySave.findAll({
+      attributes: ["id", "post_id", "creado"],
+      where: { usuario_id: userId },
+      include: [
+        {
+          model: CommunityPost,
+          as: "post",
+          required: true,
+          where: { status: "visible" },
+          attributes: ["id"],
+        },
+      ],
+      order: [
+        [sequelize.col("CommunitySave.creado"), "DESC"],
+        [sequelize.col("CommunitySave.id"), "DESC"],
+      ],
+      limit,
+      offset: (page - 1) * limit,
+    }),
+  ]);
+
+  const postIds = saveRows.map((save) => save.post_id);
+  // Re-fetch the page through the same root-post query shape as the feed.
+  // Besides keeping one constant-cost query, this lets the like/comment
+  // correlated attributes reference the CommunityPost alias exactly as they
+  // do everywhere else (a nested include would alias the table as `post`).
+  const unorderedRows =
+    postIds.length === 0
+      ? []
+      : await CommunityPost.findAll({
+          where: { id: { [Op.in]: postIds }, status: "visible" },
+          attributes: {
+            include: [
+              [sequelize.literal(POST_LIKE_COUNT_SQL), "like_count"],
+              [sequelize.literal(POST_COMMENT_COUNT_SQL), "comment_count"],
+            ],
+          },
+          include: [AUTHOR_INCLUDE, PRODUCT_INCLUDE],
+        });
+  const rowsById = new Map(unorderedRows.map((row) => [row.id, row]));
+  const rows = saveRows.flatMap((save) => {
+    const row = rowsById.get(save.post_id);
+    return row ? [row] : [];
+  });
+  const [likedIds, savedIds, saveCounts, topComments, pollsByPost] =
+    await Promise.all([
+      fetchLikedTargets(userId, "post", postIds),
+      fetchSavedPostIds(userId, postIds),
+      fetchSaveCountsByPost(postIds),
+      fetchTopCommentsByPost(postIds),
+      fetchPollsByPost(postIds),
+    ]);
+  const pollVoteState = await fetchPollVoteState(userId, [
+    ...pollsByPost.values(),
+  ]);
+
+  const posts = rows.map((row) =>
+    toPostDTO(row, {
+      viewerLiked: likedIds.has(row.id),
+      viewerSaved: savedIds.has(row.id),
+      saveCount: saveCounts.get(row.id) ?? 0,
       topComment: topComments.get(row.id) ?? null,
       poll: pollsByPost.get(row.id) ?? null,
       pollVoteState,
@@ -729,11 +887,14 @@ async function getPost(
   });
 
   const commentIds = commentRows.map((row) => row.id);
-  const [postLikedIds, commentLikedIds, pollsByPost] = await Promise.all([
-    fetchLikedTargets(viewerId, "post", [post.id]),
-    fetchLikedTargets(viewerId, "comment", commentIds),
-    fetchPollsByPost([post.id]),
-  ]);
+  const [postLikedIds, postSavedIds, saveCounts, commentLikedIds, pollsByPost] =
+    await Promise.all([
+      fetchLikedTargets(viewerId, "post", [post.id]),
+      fetchSavedPostIds(viewerId, [post.id]),
+      fetchSaveCountsByPost([post.id]),
+      fetchLikedTargets(viewerId, "comment", commentIds),
+      fetchPollsByPost([post.id]),
+    ]);
   const poll = pollsByPost.get(post.id) ?? null;
   const pollVoteState = await fetchPollVoteState(viewerId, poll ? [poll] : []);
 
@@ -754,6 +915,8 @@ async function getPost(
 
   const dto = toPostDTO(post, {
     viewerLiked: postLikedIds.has(post.id),
+    viewerSaved: postSavedIds.has(post.id),
+    saveCount: saveCounts.get(post.id) ?? 0,
     topComment: topCommentRow ? toTopCommentDTO(topCommentRow) : null,
     poll,
     pollVoteState,
@@ -1013,6 +1176,45 @@ async function toggleLike(
   return { liked, like_count };
 }
 
+async function toggleSave(
+  userId: number,
+  postId: number
+): Promise<{ saved: boolean; save_count: number }> {
+  const post = await CommunityPost.findByPk(postId);
+  if (post?.status !== "visible") {
+    throw new AppError("Not found", 404);
+  }
+
+  const saveWhere = {
+    post_id: postId,
+    usuario_id: userId,
+  };
+
+  // Delete-first toggle: each request applies exactly one atomic change, so
+  // concurrent toggles behave as if they ran one after another.
+  let saved: boolean;
+  const removed = await CommunitySave.destroy({ where: saveWhere });
+  if (removed > 0) {
+    saved = false;
+  } else {
+    try {
+      await CommunitySave.create(saveWhere);
+      saved = true;
+    } catch (error) {
+      // A concurrent toggle inserted the save first; this toggle undoes it.
+      if (!(error instanceof UniqueConstraintError)) throw error;
+      await CommunitySave.destroy({ where: saveWhere });
+      saved = false;
+    }
+  }
+
+  const save_count = await CommunitySave.count({
+    where: { post_id: postId },
+  });
+
+  return { saved, save_count };
+}
+
 // Minimal shape shared by CommunityPost and CommunityComment for soft-hides.
 // usuario_id is nullable on posts only (authorless restock posts are never
 // "owned" by the viewer).
@@ -1205,12 +1407,14 @@ const CommunityService = {
   buildFeedOrder,
   buildCommentTree,
   listPosts,
+  listSavedPosts,
   countNewPosts,
   getPost,
   createPost,
   votePoll,
   createComment,
   toggleLike,
+  toggleSave,
   removePost,
   removeComment,
   updatePost,

@@ -99,11 +99,17 @@ const updateCommentSchema = z.object({
   body: commentBodySchema,
 });
 
-const listPostsQuerySchema = z.object({
-  sort: z.enum(["new", "top", "hot"]).optional(),
+const paginationQueryShape = {
   page: z.coerce.number().int().min(1).optional(),
   limit: z.coerce.number().int().min(1).max(50).optional(),
+};
+
+const listPostsQuerySchema = z.object({
+  sort: z.enum(["new", "top", "hot"]).optional(),
+  ...paginationQueryShape,
 });
+
+const savedPostsQuerySchema = z.object(paginationQueryShape);
 
 const newPostsCountQuerySchema = z.object({
   since: z
@@ -143,6 +149,7 @@ export {
   votePollSchema,
   updateCommentSchema,
   listPostsQuerySchema,
+  savedPostsQuerySchema,
   newPostsCountQuerySchema,
   communityRailLimitQuerySchema,
   postIdParamSchema,

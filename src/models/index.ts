@@ -30,6 +30,7 @@ import UserWatchtime from "./userWatchtime.model";
 import CommunityPost from "./communityPost.model";
 import CommunityComment from "./communityComment.model";
 import CommunityLike from "./communityLike.model";
+import CommunitySave from "./communitySave.model";
 import CommunityPoll from "./communityPoll.model";
 import CommunityPollOption from "./communityPollOption.model";
 import CommunityPollVote from "./communityPollVote.model";
@@ -152,6 +153,14 @@ CommunityComment.belongsTo(Usuario, {
 Usuario.hasMany(CommunityComment, { foreignKey: "usuario_id" });
 CommunityLike.belongsTo(Usuario, { foreignKey: "usuario_id" });
 Usuario.hasMany(CommunityLike, { foreignKey: "usuario_id" });
+CommunitySave.belongsTo(Usuario, { foreignKey: "usuario_id" });
+Usuario.hasMany(CommunitySave, { foreignKey: "usuario_id" });
+CommunitySave.belongsTo(CommunityPost, { foreignKey: "post_id", as: "post" });
+CommunityPost.hasMany(CommunitySave, {
+  foreignKey: "post_id",
+  as: "saves",
+  onDelete: "CASCADE",
+});
 CommunityPost.hasOne(CommunityPoll, {
   foreignKey: "post_id",
   as: "poll",
@@ -222,6 +231,7 @@ export {
   CommunityPost,
   CommunityComment,
   CommunityLike,
+  CommunitySave,
   CommunityPoll,
   CommunityPollOption,
   CommunityPollVote,
@@ -258,6 +268,7 @@ export default {
   CommunityPost,
   CommunityComment,
   CommunityLike,
+  CommunitySave,
   CommunityPoll,
   CommunityPollOption,
   CommunityPollVote,

@@ -14,6 +14,7 @@ const {
   CommunityPost,
   CommunityComment,
   CommunityLike,
+  CommunitySave,
   CommunityPoll,
   CommunityPollOption,
   CommunityPollVote,
@@ -28,6 +29,7 @@ const {
   votePollSchema,
   updateCommentSchema,
   listPostsQuerySchema,
+  savedPostsQuerySchema,
   newPostsCountQuerySchema,
   pinSchema,
 } = require("../../src/schemas/community.schema");
@@ -88,6 +90,7 @@ describe("community routes", () => {
       .mockImplementation(async (cb) => cb({}));
     jest.spyOn(CommunityPoll, "findAll").mockResolvedValue([]);
     jest.spyOn(CommunityPollVote, "findAll").mockResolvedValue([]);
+    jest.spyOn(CommunitySave, "findAll").mockResolvedValue([]);
   });
 
   afterEach(() => {
@@ -117,6 +120,8 @@ describe("community routes", () => {
         badge: null,
       });
       expect(res.body.posts[0].viewer_liked).toBe(false);
+      expect(res.body.posts[0].viewer_saved).toBe(false);
+      expect(res.body.posts[0].save_count).toBe(0);
       expect(res.body.posts[0].top_comment).toBeNull();
       expect(res.body.posts[0].poll).toBeNull();
       expect(res.body.posts[0].kind).toBe("user");
@@ -298,6 +303,18 @@ describe("community routes", () => {
       expect(res.body.code).toBe("TOKEN_MISSING");
     });
 
+    test("POST /api/community/posts/:id/save without token -> 401", async () => {
+      const res = await request(app).post("/api/community/posts/1/save");
+      expect(res.status).toBe(401);
+      expect(res.body.code).toBe("TOKEN_MISSING");
+    });
+
+    test("GET /api/community/saved without token -> 401", async () => {
+      const res = await request(app).get("/api/community/saved");
+      expect(res.status).toBe(401);
+      expect(res.body.code).toBe("TOKEN_MISSING");
+    });
+
     test("POST /api/community/comments/:id/like without token -> 401", async () => {
       const res = await request(app).post("/api/community/comments/1/like");
       expect(res.status).toBe(401);
@@ -459,6 +476,115 @@ describe("community routes", () => {
       // User lacks fijar_comunidad -> 403 (permiso middleware runs first).
       expect(res.status).toBe(403);
       expect(res.body.code).toBe("PERMISSION_DENIED");
+    });
+  });
+
+  describe("saved post endpoints", () => {
+    function saveAuthToken(userId) {
+      return jwt.sign({ userId }, process.env.JWT_SECRET);
+    }
+
+    function mockSaveAuthUser(userId) {
+      jest.spyOn(Usuario, "findByPk").mockResolvedValue({
+        id: userId,
+        nickname: "saver",
+        rol_id: 1,
+      });
+    }
+
+    test("POST /api/community/posts/:id/save toggles a save on", async () => {
+      mockSaveAuthUser(70);
+      jest.spyOn(CommunityPost, "findByPk").mockResolvedValue(makePostRow());
+      jest.spyOn(CommunitySave, "destroy").mockResolvedValue(0);
+      jest.spyOn(CommunitySave, "create").mockResolvedValue({});
+      jest.spyOn(CommunitySave, "count").mockResolvedValue(6);
+
+      const res = await request(app)
+        .post("/api/community/posts/1/save")
+        .set("Authorization", `Bearer ${saveAuthToken(70)}`);
+
+      expect(res.status).toBe(200);
+      expect(res.body).toEqual({ saved: true, save_count: 6 });
+      expect(CommunitySave.create).toHaveBeenCalledWith({
+        post_id: 1,
+        usuario_id: 70,
+      });
+    });
+
+    test("POST /api/community/posts/:id/save on a hidden post -> 404", async () => {
+      mockSaveAuthUser(71);
+      jest
+        .spyOn(CommunityPost, "findByPk")
+        .mockResolvedValue(makePostRow({ status: "hidden" }));
+      const destroySpy = jest.spyOn(CommunitySave, "destroy");
+
+      const res = await request(app)
+        .post("/api/community/posts/1/save")
+        .set("Authorization", `Bearer ${saveAuthToken(71)}`);
+
+      expect(res.status).toBe(404);
+      expect(destroySpy).not.toHaveBeenCalled();
+    });
+
+    test("GET /api/community/saved returns the viewer's saved posts newest save first", async () => {
+      mockSaveAuthUser(72);
+      jest.spyOn(CommunitySave, "count").mockResolvedValue(2);
+      CommunitySave.findAll.mockImplementation((query) => {
+        if (query.order) {
+          return Promise.resolve([
+            {
+              id: 12,
+              post_id: 2,
+              creado: new Date("2026-12-02T10:00:00Z"),
+            },
+            {
+              id: 11,
+              post_id: 1,
+              creado: new Date("2026-12-01T10:00:00Z"),
+            },
+          ]);
+        }
+        if (query.group) {
+          return Promise.resolve([
+            { post_id: 1, save_count: 5 },
+            { post_id: 2, save_count: 8 },
+          ]);
+        }
+        return Promise.resolve([{ post_id: 1 }, { post_id: 2 }]);
+      });
+      jest
+        .spyOn(CommunityPost, "findAll")
+        .mockResolvedValue([makePostRow({ id: 1 }), makePostRow({ id: 2 })]);
+      jest.spyOn(CommunityComment, "findAll").mockResolvedValue([]);
+      jest.spyOn(CommunityLike, "findAll").mockResolvedValue([]);
+
+      const res = await request(app)
+        .get("/api/community/saved?page=1&limit=2")
+        .set("Authorization", `Bearer ${saveAuthToken(72)}`);
+
+      expect(res.status).toBe(200);
+      expect(res.body).toMatchObject({
+        total: 2,
+        page: 1,
+        limit: 2,
+        pages: 1,
+      });
+      expect(res.body.posts.map((post) => post.id)).toEqual([2, 1]);
+      expect(res.body.posts.map((post) => post.viewer_saved)).toEqual([
+        true,
+        true,
+      ]);
+      expect(res.body.posts.map((post) => post.save_count)).toEqual([8, 5]);
+    });
+
+    test("GET /api/community/saved rejects invalid pagination", async () => {
+      mockSaveAuthUser(73);
+
+      const res = await request(app)
+        .get("/api/community/saved?page=0")
+        .set("Authorization", `Bearer ${saveAuthToken(73)}`);
+
+      expect(res.status).toBe(400);
     });
   });
 
@@ -825,6 +951,18 @@ describe("community routes", () => {
         false
       );
       expect(listPostsQuerySchema.safeParse({ limit: "51" }).success).toBe(
+        false
+      );
+    });
+
+    test("savedPostsQuerySchema uses the feed pagination rules", () => {
+      const ok = savedPostsQuerySchema.safeParse({ page: "2", limit: "10" });
+      expect(ok.success).toBe(true);
+      expect(ok.data).toEqual({ page: 2, limit: 10 });
+      expect(savedPostsQuerySchema.safeParse({ page: "0" }).success).toBe(
+        false
+      );
+      expect(savedPostsQuerySchema.safeParse({ limit: "51" }).success).toBe(
         false
       );
     });
