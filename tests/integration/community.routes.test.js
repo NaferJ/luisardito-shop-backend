@@ -219,9 +219,7 @@ describe("community routes", () => {
       const countSpy = jest.spyOn(CommunityPost, "count").mockResolvedValue(0);
       jest.spyOn(CommunityPost, "findAll").mockResolvedValue([]);
 
-      const res = await request(app).get(
-        "/api/community/posts/search?q=kick"
-      );
+      const res = await request(app).get("/api/community/posts/search?q=kick");
 
       // 200 proves "search" was not swallowed by /posts/:id (which would
       // reject the non-numeric param with 400).
