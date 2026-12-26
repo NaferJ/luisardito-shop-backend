@@ -24,6 +24,12 @@ jest.mock("../../src/services/promocion.service", () => ({
   aplicarPromocion: jest.fn(),
 }));
 
+jest.mock("../../src/services/communitySystemPosts.service", () => ({
+  publishRedemption: jest.fn().mockResolvedValue(undefined),
+  hideRedemption: jest.fn().mockResolvedValue(undefined),
+  publishRestock: jest.fn().mockResolvedValue(undefined),
+}));
+
 jest.mock("../../src/utils/logger", () => ({
   info: jest.fn(),
   warn: jest.fn(),
@@ -34,6 +40,7 @@ jest.mock("../../src/utils/logger", () => ({
 const { Producto, Promocion, PromocionProducto } = require("../../src/models");
 const logger = require("../../src/utils/logger");
 const AppError = require("../../src/utils/AppError");
+const CommunitySystemPostsService = require("../../src/services/communitySystemPosts.service");
 const controller = require("../../src/controllers/productos.controller");
 
 function createRes() {
@@ -145,6 +152,95 @@ describe("productos.controller", () => {
       await controller.editar(req, res, next);
 
       expectNextCalledWithAppError(next, res, 400, "DB error");
+    });
+
+    test("stock 0 -> 5 on a publicado product publishes a restock post", async () => {
+      const producto = {
+        id: 1,
+        stock: 0,
+        estado: "publicado",
+        update: jest.fn(async function (values) {
+          Object.assign(this, values);
+        }),
+      };
+      Producto.findByPk.mockResolvedValue(producto);
+
+      const req = { params: { id: "1" }, body: { stock: 5 } };
+      const res = createRes();
+
+      await controller.editar(req, res);
+
+      expect(res.statusCode).toBe(200);
+      expect(CommunitySystemPostsService.publishRestock).toHaveBeenCalledTimes(
+        1
+      );
+      expect(CommunitySystemPostsService.publishRestock).toHaveBeenCalledWith(
+        1
+      );
+    });
+
+    test("stock 5 -> 6 publishes no restock post", async () => {
+      const producto = {
+        id: 1,
+        stock: 5,
+        estado: "publicado",
+        update: jest.fn(async function (values) {
+          Object.assign(this, values);
+        }),
+      };
+      Producto.findByPk.mockResolvedValue(producto);
+
+      const req = { params: { id: "1" }, body: { stock: 6 } };
+      const res = createRes();
+
+      await controller.editar(req, res);
+
+      expect(res.statusCode).toBe(200);
+      expect(CommunitySystemPostsService.publishRestock).not.toHaveBeenCalled();
+    });
+
+    test("stock 0 -> 5 on a borrador product publishes no restock post", async () => {
+      const producto = {
+        id: 1,
+        stock: 0,
+        estado: "borrador",
+        update: jest.fn(async function (values) {
+          Object.assign(this, values);
+        }),
+      };
+      Producto.findByPk.mockResolvedValue(producto);
+
+      const req = { params: { id: "1" }, body: { stock: 5 } };
+      const res = createRes();
+
+      await controller.editar(req, res);
+
+      expect(res.statusCode).toBe(200);
+      expect(CommunitySystemPostsService.publishRestock).not.toHaveBeenCalled();
+    });
+
+    test("a throwing publishRestock does not fail the request", async () => {
+      const producto = {
+        id: 1,
+        stock: 0,
+        estado: "publicado",
+        update: jest.fn(async function (values) {
+          Object.assign(this, values);
+        }),
+      };
+      Producto.findByPk.mockResolvedValue(producto);
+      CommunitySystemPostsService.publishRestock.mockRejectedValueOnce(
+        new Error("community down")
+      );
+
+      const req = { params: { id: "1" }, body: { stock: 5 } };
+      const res = createRes();
+      const next = jest.fn();
+
+      await controller.editar(req, res, next);
+
+      expect(res.statusCode).toBe(200);
+      expect(next).not.toHaveBeenCalled();
     });
   });
 

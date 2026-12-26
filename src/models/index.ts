@@ -138,6 +138,7 @@ UserWatchtime.belongsTo(Usuario, { foreignKey: "usuario_id" });
 
 // Community associations
 CommunityPost.belongsTo(Usuario, { foreignKey: "usuario_id", as: "author" });
+CommunityPost.belongsTo(Producto, { foreignKey: "product_id", as: "product" });
 Usuario.hasMany(CommunityPost, { foreignKey: "usuario_id" });
 CommunityPost.hasMany(CommunityComment, {
   foreignKey: "post_id",
