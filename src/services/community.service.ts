@@ -1,5 +1,5 @@
 import { Op, UniqueConstraintError } from "sequelize";
-import type { Order } from "sequelize";
+import type { Order, WhereOptions } from "sequelize";
 import { sequelize } from "../models/database";
 import {
   CommunityPost,
@@ -115,6 +115,7 @@ interface ListPostsOptions {
   page?: number;
   limit?: number;
   viewerId?: number | null;
+  query?: string;
 }
 
 interface ListPostsResult {
@@ -676,7 +677,23 @@ async function listPosts(
   const limit = Math.min(Math.max(1, options.limit ?? 20), 50);
   const viewerId = options.viewerId ?? null;
 
-  const where = { status: "visible" };
+  // Search uses parameterized LIKE rather than a FULLTEXT index on purpose:
+  // InnoDB's default minimum word length (4) would silently drop the short
+  // queries and hashtags this community actually searches for, and the table
+  // is far too small for a scan to matter. `%`/`_`/`\` are escaped so the
+  // query is always matched literally (MySQL's default LIKE escape is `\`).
+  let where: WhereOptions = { status: "visible" };
+  const query = options.query?.trim();
+  if (query) {
+    const pattern = `%${query.replace(/[\\%_]/g, (char) => `\\${char}`)}%`;
+    where = {
+      ...where,
+      [Op.or]: [
+        { title: { [Op.like]: pattern } },
+        { body: { [Op.like]: pattern } },
+      ],
+    };
+  }
 
   // Separate count so the correlated-subquery attributes cannot leak into
   // the COUNT query and the pagination total stays correct.
@@ -691,7 +708,15 @@ async function listPosts(
         ],
       },
       include: [AUTHOR_INCLUDE, PRODUCT_INCLUDE],
-      order: buildFeedOrder(sort),
+      // Search results ignore the feed ordering: pinned posts floating above
+      // a result list would read as noise, and relevance ranking needs
+      // FULLTEXT (rejected above), so newest-first is the honest order.
+      order: query
+        ? [
+            ["creado", "DESC"],
+            ["id", "DESC"],
+          ]
+        : buildFeedOrder(sort),
       limit,
       offset: (page - 1) * limit,
     }),

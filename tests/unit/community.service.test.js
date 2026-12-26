@@ -619,6 +619,59 @@ describe("community.service", () => {
   });
 
   // ---------- listSavedPosts ----------
+  describe("listPosts search", () => {
+    test("query filters title/body with escaped LIKE and newest-first order", async () => {
+      CommunityPost.count.mockResolvedValue(1);
+      CommunityPost.findAll.mockResolvedValue([makePost()]);
+      CommunityComment.findAll.mockResolvedValue([]);
+
+      // Backslashes built with fromCharCode so the escaping layers in
+      // shells/editors cannot silently eat them: JS treats "\<char>" as
+      // the bare character in string literals.
+      const bs = String.fromCharCode(92);
+      await service.listPosts({ query: `100% real_test${bs}oops` });
+
+      const countWhere = CommunityPost.count.mock.calls[0][0].where;
+      const pattern = countWhere[Op.or][0].title[Op.like];
+      expect(pattern).toBe(`%100${bs}% real${bs}_test${bs}${bs}oops%`);
+      expect(countWhere[Op.or][1].body[Op.like]).toBe(pattern);
+      expect(countWhere.status).toBe("visible");
+
+      const order = CommunityPost.findAll.mock.calls[0][0].order;
+      expect(order).toEqual([
+        ["creado", "DESC"],
+        ["id", "DESC"],
+      ]);
+    });
+
+    test("search ignores the requested feed sort", async () => {
+      CommunityPost.count.mockResolvedValue(0);
+      CommunityPost.findAll.mockResolvedValue([]);
+      CommunityComment.findAll.mockResolvedValue([]);
+
+      await service.listPosts({ query: "kick", sort: "top" });
+
+      const order = CommunityPost.findAll.mock.calls[0][0].order;
+      expect(order).toEqual([
+        ["creado", "DESC"],
+        ["id", "DESC"],
+      ]);
+    });
+
+    test("no query keeps the feed where/order untouched", async () => {
+      CommunityPost.count.mockResolvedValue(0);
+      CommunityPost.findAll.mockResolvedValue([]);
+      CommunityComment.findAll.mockResolvedValue([]);
+
+      await service.listPosts({ sort: "new" });
+
+      const countWhere = CommunityPost.count.mock.calls[0][0].where;
+      expect(countWhere).toEqual({ status: "visible" });
+      const order = CommunityPost.findAll.mock.calls[0][0].order;
+      expect(order[0]).toEqual(["pinned", "DESC"]);
+    });
+  });
+
   describe("listSavedPosts", () => {
     function mockSavedPage() {
       CommunitySave.count.mockResolvedValue(25);
