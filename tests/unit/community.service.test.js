@@ -22,6 +22,12 @@ jest.mock("../../src/models", () => ({
     destroy: jest.fn(),
     count: jest.fn(),
   },
+  CommunitySave: {
+    findAll: jest.fn(),
+    create: jest.fn(),
+    destroy: jest.fn(),
+    count: jest.fn(),
+  },
   CommunityPoll: {
     findAll: jest.fn(),
     create: jest.fn(),
@@ -60,6 +66,7 @@ const {
   CommunityPost,
   CommunityComment,
   CommunityLike,
+  CommunitySave,
   CommunityPoll,
   CommunityPollOption,
   CommunityPollVote,
@@ -178,6 +185,7 @@ describe("community.service", () => {
     CommunityPoll.findAll.mockResolvedValue([]);
     CommunityPollVote.findAll.mockResolvedValue([]);
     CommunityLike.findAll.mockResolvedValue([]);
+    CommunitySave.findAll.mockResolvedValue([]);
   });
 
   // ---------- buildFeedOrder ----------
@@ -299,6 +307,70 @@ describe("community.service", () => {
     });
   });
 
+  // ---------- toggleSave ----------
+  describe("toggleSave", () => {
+    test("creates the save when absent -> saved true", async () => {
+      CommunityPost.findByPk.mockResolvedValue(makePost());
+      CommunitySave.destroy.mockResolvedValue(0);
+      CommunitySave.create.mockResolvedValue({});
+      CommunitySave.count.mockResolvedValue(4);
+
+      const result = await service.toggleSave(2, 1);
+
+      expect(CommunitySave.create).toHaveBeenCalledWith({
+        post_id: 1,
+        usuario_id: 2,
+      });
+      expect(CommunitySave.count).toHaveBeenCalledWith({
+        where: { post_id: 1 },
+      });
+      expect(result).toEqual({ saved: true, save_count: 4 });
+    });
+
+    test("destroys the save when present -> saved false", async () => {
+      CommunityPost.findByPk.mockResolvedValue(makePost());
+      CommunitySave.destroy.mockResolvedValue(1);
+      CommunitySave.count.mockResolvedValue(3);
+
+      const result = await service.toggleSave(2, 1);
+
+      expect(CommunitySave.destroy).toHaveBeenCalledTimes(1);
+      expect(CommunitySave.destroy).toHaveBeenCalledWith({
+        where: { post_id: 1, usuario_id: 2 },
+      });
+      expect(CommunitySave.create).not.toHaveBeenCalled();
+      expect(result).toEqual({ saved: false, save_count: 3 });
+    });
+
+    test("unique-constraint race on create -> this toggle unsaves", async () => {
+      CommunityPost.findByPk.mockResolvedValue(makePost());
+      CommunitySave.destroy.mockResolvedValueOnce(0).mockResolvedValueOnce(1);
+      CommunitySave.create.mockRejectedValue(
+        new UniqueConstraintError({ message: "dup", errors: [] })
+      );
+      CommunitySave.count.mockResolvedValue(0);
+
+      const result = await service.toggleSave(2, 1);
+
+      expect(CommunitySave.destroy).toHaveBeenCalledTimes(2);
+      expect(result).toEqual({ saved: false, save_count: 0 });
+    });
+
+    test("missing or hidden post -> 404 before any write", async () => {
+      CommunityPost.findByPk.mockResolvedValue(null);
+      await expect(service.toggleSave(2, 99)).rejects.toMatchObject({
+        statusCode: 404,
+      });
+
+      CommunityPost.findByPk.mockResolvedValue(makePost({ status: "hidden" }));
+      await expect(service.toggleSave(2, 1)).rejects.toMatchObject({
+        statusCode: 404,
+      });
+      expect(CommunitySave.destroy).not.toHaveBeenCalled();
+      expect(CommunitySave.create).not.toHaveBeenCalled();
+    });
+  });
+
   // ---------- listPosts ----------
   describe("listPosts", () => {
     test("pagination math + only visible posts", async () => {
@@ -337,6 +409,8 @@ describe("community.service", () => {
 
       expect(CommunityLike.findAll).not.toHaveBeenCalled();
       expect(result.posts[0].viewer_liked).toBe(false);
+      expect(result.posts[0].viewer_saved).toBe(false);
+      expect(result.posts[0].save_count).toBe(0);
       expect(result.posts[0].author).toEqual({
         id: 9,
         nickname: "author",
@@ -359,6 +433,47 @@ describe("community.service", () => {
       expect(CommunityLike.findAll).toHaveBeenCalledTimes(1);
       expect(result.posts[0].viewer_liked).toBe(true);
       expect(result.posts[1].viewer_liked).toBe(false);
+    });
+
+    test("authenticated viewer gets batched viewer_saved flags and save_count values", async () => {
+      CommunityPost.count.mockResolvedValue(3);
+      CommunityPost.findAll.mockResolvedValue([
+        makePost({ id: 1 }),
+        makePost({ id: 2 }),
+        makePost({ id: 3 }),
+      ]);
+      CommunityComment.findAll.mockResolvedValue([]);
+      CommunitySave.findAll.mockImplementation((query) => {
+        if (query.group) {
+          return Promise.resolve([
+            { post_id: 1, save_count: "7" },
+            { post_id: 3, save_count: 2 },
+          ]);
+        }
+        return Promise.resolve([{ post_id: 1 }, { post_id: 3 }]);
+      });
+
+      const result = await service.listPosts({ viewerId: 2 });
+
+      // Three posts still cost exactly two save queries: one GROUP BY count
+      // lookup and one viewer-state lookup.
+      expect(CommunitySave.findAll).toHaveBeenCalledTimes(2);
+      const countQuery = CommunitySave.findAll.mock.calls.find(
+        ([query]) => query.group
+      )[0];
+      const viewerQuery = CommunitySave.findAll.mock.calls.find(
+        ([query]) => !query.group
+      )[0];
+      expect(countQuery.group).toEqual(["post_id"]);
+      expect(countQuery.where.post_id[Op.in]).toEqual([1, 2, 3]);
+      expect(viewerQuery.where).toMatchObject({ usuario_id: 2 });
+      expect(viewerQuery.where.post_id[Op.in]).toEqual([1, 2, 3]);
+      expect(result.posts.map((post) => post.save_count)).toEqual([7, 0, 2]);
+      expect(result.posts.map((post) => post.viewer_saved)).toEqual([
+        true,
+        false,
+        true,
+      ]);
     });
 
     test("top_comment is null when no comment has likes", async () => {
@@ -497,6 +612,110 @@ describe("community.service", () => {
     });
   });
 
+  // ---------- listSavedPosts ----------
+  describe("listSavedPosts", () => {
+    function mockSavedPage() {
+      CommunitySave.count.mockResolvedValue(25);
+      CommunitySave.findAll.mockImplementation((query) => {
+        if (query.order) {
+          return Promise.resolve([
+            {
+              id: 12,
+              post_id: 2,
+              creado: new Date("2026-12-02T10:00:00Z"),
+            },
+            {
+              id: 11,
+              post_id: 1,
+              creado: new Date("2026-12-01T10:00:00Z"),
+            },
+          ]);
+        }
+        if (query.group) {
+          return Promise.resolve([
+            { post_id: 1, save_count: 5 },
+            { post_id: 2, save_count: 8 },
+          ]);
+        }
+        return Promise.resolve([{ post_id: 1 }, { post_id: 2 }]);
+      });
+      // Deliberately opposite order: listSavedPosts must restore save order.
+      CommunityPost.findAll.mockResolvedValue([
+        makePost({ id: 1 }),
+        makePost({ id: 2 }),
+      ]);
+      CommunityComment.findAll.mockResolvedValue([]);
+    }
+
+    test("paginates like the feed, excludes hidden posts, and orders newest save first", async () => {
+      mockSavedPage();
+
+      const result = await service.listSavedPosts({
+        userId: 2,
+        page: 2,
+        limit: 10,
+      });
+
+      expect(CommunitySave.count).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: { usuario_id: 2 },
+          include: [
+            expect.objectContaining({
+              as: "post",
+              required: true,
+              where: { status: "visible" },
+            }),
+          ],
+        })
+      );
+      const pageQuery = CommunitySave.findAll.mock.calls.find(
+        ([query]) => query.order
+      )[0];
+      expect(pageQuery).toMatchObject({
+        where: { usuario_id: 2 },
+        limit: 10,
+        offset: 10,
+      });
+      expect(pageQuery.include[0]).toMatchObject({
+        as: "post",
+        required: true,
+        where: { status: "visible" },
+      });
+      expect(pageQuery.order).toHaveLength(2);
+      expect(pageQuery.order[0][1]).toBe("DESC");
+      expect(pageQuery.order[1][1]).toBe("DESC");
+
+      expect(result).toMatchObject({
+        total: 25,
+        page: 2,
+        limit: 10,
+        pages: 3,
+      });
+      expect(result.posts.map((post) => post.id)).toEqual([2, 1]);
+      expect(result.posts.map((post) => post.viewer_saved)).toEqual([
+        true,
+        true,
+      ]);
+      expect(result.posts.map((post) => post.save_count)).toEqual([8, 5]);
+    });
+
+    test("save DTO lookups stay batched for a multi-post saved page", async () => {
+      mockSavedPage();
+
+      await service.listSavedPosts({ userId: 2, limit: 2 });
+
+      const saveLookups = CommunitySave.findAll.mock.calls.filter(
+        ([query]) => !query.order
+      );
+      // One viewer-state query plus one GROUP BY count query, independent of
+      // how many posts are on the page. The ordered page query is excluded.
+      expect(saveLookups).toHaveLength(2);
+      expect(saveLookups.some(([query]) => Array.isArray(query.group))).toBe(
+        true
+      );
+    });
+  });
+
   // ---------- createPost ----------
   describe("createPost", () => {
     function mockFetchPostDTO(postRow) {
@@ -519,6 +738,8 @@ describe("community.service", () => {
         status: "visible",
       });
       expect(result.title).toBeNull();
+      expect(result.save_count).toBe(0);
+      expect(result.viewer_saved).toBe(false);
     });
 
     test("stores the provided title", async () => {
@@ -920,6 +1141,23 @@ describe("community.service", () => {
       expect(result.comments).toHaveLength(2);
       expect(result.comments[0].viewer_liked).toBe(false);
       expect(result.comments[1].viewer_liked).toBe(true);
+    });
+
+    test("detail includes batched save_count and viewer_saved fields", async () => {
+      CommunityPost.findByPk.mockResolvedValue(makePost());
+      CommunityComment.findAll.mockResolvedValue([]);
+      CommunitySave.findAll.mockImplementation((query) => {
+        if (query.group) {
+          return Promise.resolve([{ post_id: 1, save_count: "6" }]);
+        }
+        return Promise.resolve([{ post_id: 1 }]);
+      });
+
+      const result = await service.getPost(1, makeUser(), "5.6.7.8");
+
+      expect(CommunitySave.findAll).toHaveBeenCalledTimes(2);
+      expect(result.save_count).toBe(6);
+      expect(result.viewer_saved).toBe(true);
     });
 
     test("comments come back as a nested tree; hidden leaves are pruned", async () => {
@@ -1443,6 +1681,12 @@ describe("community.service", () => {
       CommunityPost.findByPk.mockResolvedValue(post);
       CommunityLike.findAll.mockResolvedValue([]);
       CommunityComment.findAll.mockResolvedValue([]);
+      CommunitySave.findAll.mockImplementation((query) => {
+        if (query.group) {
+          return Promise.resolve([{ post_id: 1, save_count: 4 }]);
+        }
+        return Promise.resolve([{ post_id: 1 }]);
+      });
 
       const result = await service.updatePost(1, makeUser({ id: 2 }), {
         title: "New title",
@@ -1455,6 +1699,8 @@ describe("community.service", () => {
         edited_at: expect.any(Date),
       });
       expect(result.title).toBe("New title");
+      expect(result.save_count).toBe(4);
+      expect(result.viewer_saved).toBe(true);
       expect(result.edited_at).toBeInstanceOf(Date);
     });
 

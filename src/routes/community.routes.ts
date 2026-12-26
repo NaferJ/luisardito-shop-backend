@@ -25,6 +25,11 @@ const router = Router();
 router.get("/recent-redemptions", auth, communityCtrl.listRecentRedemptions);
 router.get("/weekly-top-earners", auth, communityCtrl.listWeeklyTopEarners);
 
+// Saved posts: authenticated collection. This top-level path cannot be
+// captured by "/posts/:id", but keeping it before the parameterized post
+// routes follows the same route-ordering rule as "new-count".
+router.get("/saved", authRequired, communityCtrl.listSavedPosts);
+
 // Feed: public read, optional auth (req.user may be null). The sort/page/limit
 // query is validated inside the controller because Express 5 makes req.query
 // getter-only and the shared validate middleware cannot reassign it.
@@ -73,6 +78,14 @@ router.post(
   communityWriteLimiter,
   validate(postIdParamSchema, "params"),
   communityCtrl.likePost
+);
+
+router.post(
+  "/posts/:id/save",
+  authRequired,
+  communityWriteLimiter,
+  validate(postIdParamSchema, "params"),
+  communityCtrl.savePost
 );
 
 router.post(
