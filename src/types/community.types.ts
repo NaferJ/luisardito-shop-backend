@@ -14,6 +14,10 @@ export interface CommunityMediaItem {
 
 export type CommunityLikeTarget = "post" | "comment";
 
+// `user` posts are written by people; `redemption`/`restock` are written by
+// the system when a canje is delivered or a product restocks.
+export type CommunityPostKind = "user" | "redemption" | "restock";
+
 export type CommunityFeedSort = "new" | "top" | "hot";
 
 export interface CommunityPollInput {

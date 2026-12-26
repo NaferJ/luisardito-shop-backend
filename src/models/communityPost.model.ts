@@ -7,6 +7,7 @@ import {
 } from "sequelize";
 import { sequelize } from "./database";
 import type Usuario from "./usuario.model";
+import type Producto from "./producto.model";
 import {
   communitySharedColumns,
   communityModerationColumns,
@@ -16,6 +17,7 @@ import {
 import type {
   CommunityStatus,
   CommunityMediaItem,
+  CommunityPostKind,
 } from "../types/community.types";
 
 class CommunityPost extends Model<
@@ -23,7 +25,12 @@ class CommunityPost extends Model<
   InferCreationAttributes<CommunityPost>
 > {
   declare id: CreationOptional<number>;
-  declare usuario_id: number;
+  // Nullable only on posts (restock posts have no human author); comments
+  // keep NOT NULL through their own column in communitySharedColumns.
+  declare usuario_id: number | null;
+  declare kind: CreationOptional<CommunityPostKind>;
+  declare product_id: number | null;
+  declare canje_id: number | null;
   declare title: string | null;
   declare body: string;
   declare media: CommunityMediaItem[] | null;
@@ -39,11 +46,32 @@ class CommunityPost extends Model<
 
   // Association mixins (defined in models/index.ts)
   declare author?: Usuario;
+  declare product?: Producto;
 }
 
 CommunityPost.init(
   {
     ...communitySharedColumns,
+    usuario_id: {
+      type: DataTypes.INTEGER,
+      allowNull: true,
+      references: { model: "usuarios", key: "id" },
+    },
+    kind: {
+      type: DataTypes.ENUM("user", "redemption", "restock"),
+      allowNull: false,
+      defaultValue: "user",
+    },
+    product_id: {
+      type: DataTypes.INTEGER,
+      allowNull: true,
+      references: { model: "productos", key: "id" },
+    },
+    canje_id: {
+      type: DataTypes.INTEGER,
+      allowNull: true,
+      references: { model: "canjes", key: "id" },
+    },
     title: {
       type: DataTypes.STRING(200),
       allowNull: true,

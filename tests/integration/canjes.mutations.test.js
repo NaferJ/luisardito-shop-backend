@@ -48,6 +48,12 @@ jest.mock("../../src/services/notificacion.service", () => ({
   crearNotificacionCanjeDevuelto: jest.fn(),
 }));
 
+jest.mock("../../src/services/communitySystemPosts.service", () => ({
+  publishRedemption: jest.fn().mockResolvedValue(undefined),
+  hideRedemption: jest.fn().mockResolvedValue(undefined),
+  publishRestock: jest.fn().mockResolvedValue(undefined),
+}));
+
 jest.mock("../../src/utils/logger", () => ({
   info: jest.fn(),
   warn: jest.fn(),
@@ -64,6 +70,7 @@ const {
 const KickBotService = require("../../src/services/kickBot.service");
 const promocionService = require("../../src/services/promocion.service");
 const NotificacionService = require("../../src/services/notificacion.service");
+const CommunitySystemPostsService = require("../../src/services/communitySystemPosts.service");
 const controller = require("../../src/controllers/canjes.controller");
 const AppError = require("../../src/utils/AppError");
 
@@ -406,6 +413,97 @@ describe("canjes.controller mutations", () => {
       });
       expect(next).not.toHaveBeenCalled();
     });
+
+    test("transition into entregado publishes a redemption community post", async () => {
+      const canje = makeCanjeInstanceWithAssociations({
+        estado: "pendiente",
+      });
+      Canje.findByPk.mockResolvedValue(canje);
+      NotificacionService.crearNotificacionCanjeEntregado.mockResolvedValue(
+        undefined
+      );
+
+      const req = { ...baseReq };
+      const res = createRes();
+      const next = jest.fn();
+
+      await controller.actualizarEstado(req, res, next);
+
+      expect(res.statusCode).toBe(200);
+      expect(
+        CommunitySystemPostsService.publishRedemption
+      ).toHaveBeenCalledTimes(1);
+      expect(
+        CommunitySystemPostsService.publishRedemption
+      ).toHaveBeenCalledWith(99);
+    });
+
+    test("entregado -> entregado is not a new transition -> no publish", async () => {
+      const canje = makeCanjeInstanceWithAssociations({
+        estado: "entregado",
+      });
+      Canje.findByPk.mockResolvedValue(canje);
+
+      const req = { ...baseReq };
+      const res = createRes();
+      const next = jest.fn();
+
+      await controller.actualizarEstado(req, res, next);
+
+      expect(res.statusCode).toBe(200);
+      expect(
+        CommunitySystemPostsService.publishRedemption
+      ).not.toHaveBeenCalled();
+    });
+
+    test("transition to cancelado hides the redemption post", async () => {
+      const canje = makeCanjeInstanceWithAssociations({
+        estado: "pendiente",
+      });
+      Canje.findByPk.mockResolvedValue(canje);
+      NotificacionService.crearNotificacionCanjeCancelado.mockResolvedValue(
+        undefined
+      );
+
+      const req = { ...baseReq, body: { estado: "cancelado" } };
+      const res = createRes();
+      const next = jest.fn();
+
+      await controller.actualizarEstado(req, res, next);
+
+      expect(res.statusCode).toBe(200);
+      expect(CommunitySystemPostsService.hideRedemption).toHaveBeenCalledTimes(
+        1
+      );
+      expect(CommunitySystemPostsService.hideRedemption).toHaveBeenCalledWith(
+        99
+      );
+      expect(
+        CommunitySystemPostsService.publishRedemption
+      ).not.toHaveBeenCalled();
+    });
+
+    test("a failing system post call does not fail the request", async () => {
+      const canje = makeCanjeInstanceWithAssociations({
+        estado: "pendiente",
+      });
+      Canje.findByPk.mockResolvedValue(canje);
+      NotificacionService.crearNotificacionCanjeEntregado.mockResolvedValue(
+        undefined
+      );
+      CommunitySystemPostsService.publishRedemption.mockRejectedValueOnce(
+        new Error("community down")
+      );
+
+      const req = { ...baseReq };
+      const res = createRes();
+      const next = jest.fn();
+
+      await controller.actualizarEstado(req, res, next);
+
+      expect(res.statusCode).toBe(200);
+      expect(next).not.toHaveBeenCalled();
+    });
   });
 
   // ---------- devolverCanje ----------
@@ -536,6 +634,32 @@ describe("canjes.controller mutations", () => {
       expect(res.body.message).toBe("Canje returned successfully");
       expect(res.body.producto.stockNuevo).toBe(originalStock + 1);
       expect(next).not.toHaveBeenCalled();
+    });
+
+    test("successful refund hides the redemption community post", async () => {
+      const canje = makeCanjeInstanceWithAssociations({
+        estado: "entregado",
+        precio_al_canje: 100,
+      });
+      Canje.findByPk.mockResolvedValue(canje);
+      HistorialPunto.create.mockResolvedValue(undefined);
+      NotificacionService.crearNotificacionCanjeDevuelto.mockResolvedValue(
+        undefined
+      );
+
+      const req = { ...baseReq };
+      const res = createRes();
+      const next = jest.fn();
+
+      await controller.devolverCanje(req, res, next);
+
+      expect(res.statusCode).toBe(200);
+      expect(CommunitySystemPostsService.hideRedemption).toHaveBeenCalledTimes(
+        1
+      );
+      expect(CommunitySystemPostsService.hideRedemption).toHaveBeenCalledWith(
+        99
+      );
     });
   });
 });

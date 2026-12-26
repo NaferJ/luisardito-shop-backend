@@ -9,6 +9,7 @@ import {
   CommunityPollOption,
   CommunityPollVote,
   Usuario,
+  Producto,
   Rol,
   Permiso,
   RolPermiso,
@@ -19,6 +20,7 @@ import type {
   CommunityMediaItem,
   CommunityPollDTO,
   CommunityPollInput,
+  CommunityPostKind,
 } from "../types/community.types";
 import { getRedisClient } from "../config/redis.config";
 import NotificacionService from "./notificacion.service";
@@ -33,6 +35,22 @@ const AUTHOR_INCLUDE = {
   as: "author",
   attributes: ["id", "nickname", "kick_data"],
   include: [{ model: Rol, attributes: ["nombre"] }],
+};
+
+// Left join: system posts keep working when the product row is deleted.
+const PRODUCT_INCLUDE = {
+  model: Producto,
+  as: "product",
+  attributes: [
+    "id",
+    "slug",
+    "nombre",
+    "imagen_url",
+    "precio",
+    "stock",
+    "estado",
+  ],
+  required: false,
 };
 
 const POST_LIKE_COUNT_SQL =
@@ -52,6 +70,15 @@ interface AuthorDTO {
   nickname: string;
   avatar: string | null;
   badge: AuthorBadge | null;
+}
+
+interface PostProductDTO {
+  id: number;
+  slug: string | null;
+  name: string;
+  image: string | null;
+  price: number;
+  stock: number | null;
 }
 
 interface TopCommentDTO {
@@ -80,6 +107,8 @@ interface CommentDTO {
 
 interface PostDTO {
   id: number;
+  kind: CommunityPostKind;
+  product: PostProductDTO | null;
   title: string | null;
   body: string;
   media: CommunityMediaItem[];
@@ -174,6 +203,22 @@ function toAuthorDTO(user: Usuario | null | undefined): AuthorDTO | null {
     nickname: user.nickname,
     avatar: kickData?.avatar_url ?? null,
     badge: badgeForRole(rol?.nombre),
+  };
+}
+
+// Soft-deleted products (estado = 'eliminado') are dropped from the DTO the
+// same way a gone product row is: the post keeps working, `product` is null.
+function toProductDTO(
+  product: Producto | null | undefined
+): PostProductDTO | null {
+  if (!product || product.estado === "eliminado") return null;
+  return {
+    id: product.id,
+    slug: product.slug,
+    name: product.nombre,
+    image: product.imagen_url,
+    price: product.precio,
+    stock: product.stock,
   };
 }
 
@@ -396,6 +441,8 @@ function toPostDTO(
   };
   return {
     id: row.id,
+    kind: row.kind,
+    product: toProductDTO(row.product),
     title: row.title,
     body: row.body,
     media: row.media ?? [],
@@ -517,7 +564,7 @@ async function fetchPostDTO(
         [sequelize.literal(POST_COMMENT_COUNT_SQL), "comment_count"],
       ],
     },
-    include: [AUTHOR_INCLUDE],
+    include: [AUTHOR_INCLUDE, PRODUCT_INCLUDE],
   });
   if (!post) {
     throw new AppError("Post not found", 404);
@@ -595,7 +642,7 @@ async function listPosts(
           [sequelize.literal(POST_COMMENT_COUNT_SQL), "comment_count"],
         ],
       },
-      include: [AUTHOR_INCLUDE],
+      include: [AUTHOR_INCLUDE, PRODUCT_INCLUDE],
       order: buildFeedOrder(sort),
       limit,
       offset: (page - 1) * limit,
@@ -650,7 +697,7 @@ async function getPost(
         [sequelize.literal(POST_COMMENT_COUNT_SQL), "comment_count"],
       ],
     },
-    include: [AUTHOR_INCLUDE],
+    include: [AUTHOR_INCLUDE, PRODUCT_INCLUDE],
   });
 
   if (!post) {
@@ -853,9 +900,9 @@ async function createComment(
     status: "visible",
   });
 
-  // Notify the post author (skip self-comments). A notification failure must
-  // never fail the comment itself.
-  if (post.usuario_id !== user.id) {
+  // Notify the post author (skip self-comments and authorless system posts).
+  // A notification failure must never fail the comment itself.
+  if (post.usuario_id !== null && post.usuario_id !== user.id) {
     try {
       await NotificacionService.crear(
         post.usuario_id,
@@ -967,8 +1014,10 @@ async function toggleLike(
 }
 
 // Minimal shape shared by CommunityPost and CommunityComment for soft-hides.
+// usuario_id is nullable on posts only (authorless restock posts are never
+// "owned" by the viewer).
 interface HideableRow {
-  usuario_id: number;
+  usuario_id: number | null;
   status: string;
   update(values: Record<string, unknown>): Promise<unknown>;
 }

@@ -36,6 +36,8 @@ function makePostRow(overrides = {}) {
   return {
     id: 1,
     usuario_id: 9,
+    kind: "user",
+    product: null,
     title: "A great post",
     body: "body",
     media: null,
@@ -117,6 +119,8 @@ describe("community routes", () => {
       expect(res.body.posts[0].viewer_liked).toBe(false);
       expect(res.body.posts[0].top_comment).toBeNull();
       expect(res.body.posts[0].poll).toBeNull();
+      expect(res.body.posts[0].kind).toBe("user");
+      expect(res.body.posts[0].product).toBeNull();
     });
 
     test("guest feed includes a poll without revealing vote counts", async () => {
@@ -691,6 +695,19 @@ describe("community routes", () => {
       ).toBe(true);
       // Title is optional; the body alone makes a valid post.
       expect(createPostSchema.safeParse({ body: "x" }).success).toBe(true);
+    });
+
+    test("createPostSchema strips client-supplied system post fields", () => {
+      const parsed = createPostSchema.safeParse({
+        body: "hello",
+        kind: "restock",
+        product_id: 7,
+        canje_id: 42,
+      });
+      expect(parsed.success).toBe(true);
+      expect(parsed.data).not.toHaveProperty("kind");
+      expect(parsed.data).not.toHaveProperty("product_id");
+      expect(parsed.data).not.toHaveProperty("canje_id");
     });
 
     test("createPostSchema validates and normalizes poll definitions", () => {

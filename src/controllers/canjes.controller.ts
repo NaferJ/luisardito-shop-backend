@@ -12,6 +12,7 @@ import VipService from "../services/vip.service";
 import KickBotService from "../services/kickBot.service";
 import promocionService from "../services/promocion.service";
 import NotificacionService from "../services/notificacion.service";
+import CommunitySystemPostsService from "../services/communitySystemPosts.service";
 import logger from "../utils/logger";
 import asyncHandler from "../utils/asyncHandler";
 import AppError from "../utils/AppError";
@@ -496,6 +497,7 @@ const actualizarEstado = asyncHandler(async (req: Request, res: Response) => {
   const id = req.params.id as string;
   const { estado } = req.body;
   const estadosPermitidos = ["pendiente", "entregado", "cancelado"];
+  let previousEstado: string | null = null;
 
   const result = await Canje.sequelize.transaction(async (t: Transaction) => {
     if (!estadosPermitidos.includes(estado)) {
@@ -518,6 +520,7 @@ const actualizarEstado = asyncHandler(async (req: Request, res: Response) => {
     }
 
     // Update canje state
+    previousEstado = canje.estado;
     await canje.update({ estado }, { transaction: t });
 
     // Create notifications based on the new state
@@ -573,6 +576,21 @@ const actualizarEstado = asyncHandler(async (req: Request, res: Response) => {
         : null,
     };
   });
+
+  // Community system posts run after the transaction commits; the service
+  // logs and swallows any failure so it can never break the canje request.
+  try {
+    if (estado === "entregado" && previousEstado !== "entregado") {
+      await CommunitySystemPostsService.publishRedemption(result.id);
+    } else if (estado === "cancelado") {
+      await CommunitySystemPostsService.hideRedemption(result.id);
+    }
+  } catch (error) {
+    logger.error(
+      `[Community] System post update for canje ${result.id} failed:`,
+      error
+    );
+  }
 
   res.json(result);
 });
@@ -667,6 +685,17 @@ const devolverCanje = asyncHandler(async (req: Request, res: Response) => {
       },
     };
   });
+
+  // Refund hides the redemption's community post if one exists; failures
+  // are logged and swallowed inside the service.
+  try {
+    await CommunitySystemPostsService.hideRedemption(result.canje.id);
+  } catch (error) {
+    logger.error(
+      `[Community] Hiding redemption post for canje ${result.canje.id} failed:`,
+      error
+    );
+  }
 
   res.json(result);
 });

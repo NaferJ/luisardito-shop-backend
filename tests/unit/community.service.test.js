@@ -35,6 +35,7 @@ jest.mock("../../src/models", () => ({
     create: jest.fn(),
   },
   Usuario: { findByPk: jest.fn() },
+  Producto: {},
   Rol: {},
   Permiso: { findAll: jest.fn() },
   RolPermiso: {},
@@ -78,6 +79,8 @@ function makePost(overrides = {}) {
   return {
     id: 1,
     usuario_id: 9,
+    kind: "user",
+    product: null,
     title: "A great post",
     body: "body",
     media: null,
@@ -1708,5 +1711,98 @@ describe("community.service", () => {
       expect(err).toBeInstanceOf(AppError);
       expect(err.statusCode).toBe(404);
     }
+  });
+
+  describe("system post DTOs", () => {
+    test("user posts report kind 'user' and a null product", async () => {
+      CommunityPost.findAll.mockResolvedValue([makePost()]);
+      CommunityComment.findAll.mockResolvedValue([]);
+
+      const result = await service.listPosts({ viewerId: null });
+
+      expect(result.posts[0].kind).toBe("user");
+      expect(result.posts[0].product).toBeNull();
+    });
+
+    test("a redemption post serializes kind and its product", async () => {
+      CommunityPost.findAll.mockResolvedValue([
+        makePost({
+          kind: "redemption",
+          product: {
+            id: 7,
+            slug: "vip",
+            nombre: "VIP",
+            imagen_url: "https://img/vip.png",
+            precio: 100,
+            stock: 3,
+            estado: "publicado",
+          },
+        }),
+      ]);
+      CommunityComment.findAll.mockResolvedValue([]);
+
+      const result = await service.listPosts({ viewerId: null });
+
+      expect(result.posts[0].kind).toBe("redemption");
+      expect(result.posts[0].product).toEqual({
+        id: 7,
+        slug: "vip",
+        name: "VIP",
+        image: "https://img/vip.png",
+        price: 100,
+        stock: 3,
+      });
+    });
+
+    test("an eliminated product serializes as null", async () => {
+      CommunityPost.findAll.mockResolvedValue([
+        makePost({
+          kind: "redemption",
+          product: {
+            id: 7,
+            slug: "vip",
+            nombre: "VIP",
+            imagen_url: "https://img/vip.png",
+            precio: 100,
+            stock: 3,
+            estado: "eliminado",
+          },
+        }),
+      ]);
+      CommunityComment.findAll.mockResolvedValue([]);
+
+      const result = await service.listPosts({ viewerId: null });
+
+      expect(result.posts[0].product).toBeNull();
+    });
+
+    test("a restock post serializes with a null author", async () => {
+      CommunityPost.findAll.mockResolvedValue([
+        makePost({
+          kind: "restock",
+          usuario_id: null,
+          author: null,
+          title: null,
+          body: "",
+        }),
+      ]);
+      CommunityComment.findAll.mockResolvedValue([]);
+
+      const result = await service.listPosts({ viewerId: null });
+
+      expect(result.posts[0].kind).toBe("restock");
+      expect(result.posts[0].author).toBeNull();
+    });
+
+    test("commenting on an authorless post sends no reply notification", async () => {
+      CommunityPost.findByPk.mockResolvedValue(
+        makePost({ usuario_id: null, author: null })
+      );
+      CommunityComment.create.mockResolvedValue(makeComment({ usuario_id: 2 }));
+
+      await service.createComment(1, makeUser({ id: 2 }), "nice");
+
+      expect(NotificacionService.crear).not.toHaveBeenCalled();
+    });
   });
 });

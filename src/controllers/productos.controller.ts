@@ -10,6 +10,7 @@ import {
 } from "../models";
 import { Op, WhereOptions } from "sequelize";
 import promocionService from "../services/promocion.service";
+import CommunitySystemPostsService from "../services/communitySystemPosts.service";
 import logger from "../utils/logger";
 import asyncHandler from "../utils/asyncHandler";
 import AppError from "../utils/AppError";
@@ -321,6 +322,7 @@ const crear = asyncHandler(async (req: Request, res: Response) => {
 const editar = asyncHandler(async (req: Request, res: Response) => {
   const producto = await Producto.findByPk(req.params.id as string);
   if (!producto) throw new AppError("Not found", 404);
+  const previousStock = producto.stock;
   try {
     const body = { ...req.body };
 
@@ -335,10 +337,29 @@ const editar = asyncHandler(async (req: Request, res: Response) => {
     }
 
     await producto.update(body);
-    res.json(producto);
   } catch (err) {
     throw new AppError(err instanceof Error ? err.message : String(err), 400);
   }
+
+  // A published product going from out of stock back to available posts a
+  // restock note to the community feed. Runs after the update commits; the
+  // service dedupes a 24h burst and swallows any failure itself.
+  try {
+    if (
+      previousStock === 0 &&
+      producto.estado === "publicado" &&
+      (producto.stock === null || producto.stock > 0)
+    ) {
+      await CommunitySystemPostsService.publishRestock(producto.id);
+    }
+  } catch (error) {
+    logger.error(
+      `[Community] Restock post for product ${producto.id} failed:`,
+      error
+    );
+  }
+
+  res.json(producto);
 });
 
 const eliminar = asyncHandler(async (req: Request, res: Response) => {
