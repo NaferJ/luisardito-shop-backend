@@ -214,6 +214,51 @@ describe("community routes", () => {
     });
   });
 
+  describe("GET /api/community/posts/search", () => {
+    test("valid q returns the paginated feed envelope", async () => {
+      const countSpy = jest.spyOn(CommunityPost, "count").mockResolvedValue(0);
+      jest.spyOn(CommunityPost, "findAll").mockResolvedValue([]);
+
+      const res = await request(app).get(
+        "/api/community/posts/search?q=kick"
+      );
+
+      // 200 proves "search" was not swallowed by /posts/:id (which would
+      // reject the non-numeric param with 400).
+      expect(res.status).toBe(200);
+      expect(res.body).toMatchObject({
+        posts: [],
+        total: 0,
+        page: 1,
+        limit: 20,
+      });
+      const where = countSpy.mock.calls[0][0].where;
+      expect(where.status).toBe("visible");
+      expect(where[Op.or]).toHaveLength(2);
+    });
+
+    test("LIKE metacharacters are escaped in the pattern", async () => {
+      const countSpy = jest.spyOn(CommunityPost, "count").mockResolvedValue(0);
+      jest.spyOn(CommunityPost, "findAll").mockResolvedValue([]);
+
+      await request(app).get("/api/community/posts/search?q=100%25sure");
+
+      const where = countSpy.mock.calls[0][0].where;
+      const bs = String.fromCharCode(92);
+      expect(where[Op.or][0].title[Op.like]).toBe(`%100${bs}%sure%`);
+    });
+
+    test("missing q -> 400", async () => {
+      const res = await request(app).get("/api/community/posts/search");
+      expect(res.status).toBe(400);
+    });
+
+    test("one-character q -> 400", async () => {
+      const res = await request(app).get("/api/community/posts/search?q=k");
+      expect(res.status).toBe(400);
+    });
+  });
+
   describe("GET /api/community/posts/:id", () => {
     test("missing post -> 404", async () => {
       jest.spyOn(CommunityPost, "findByPk").mockResolvedValue(null);

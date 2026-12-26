@@ -41,4 +41,16 @@ const communityPostLimiter = makeRateLimiter({
   limit: 5,
 });
 
-export { makeRateLimiter, communityWriteLimiter, communityPostLimiter };
+// Community search: reads are cheap but unbounded LIKE scans are not;
+// 30 searches per minute per user/IP keeps scraping scripts honest.
+const communitySearchLimiter = makeRateLimiter({
+  windowMs: 60 * 1000,
+  limit: 30,
+});
+
+export {
+  makeRateLimiter,
+  communityWriteLimiter,
+  communityPostLimiter,
+  communitySearchLimiter,
+};

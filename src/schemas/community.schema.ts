@@ -124,6 +124,15 @@ const listPostsQuerySchema = z.object({
 const savedPostsQuerySchema = z.object(paginationQueryShape);
 const moderationQueueQuerySchema = z.object(paginationQueryShape);
 
+const searchPostsQuerySchema = z.object({
+  q: z
+    .string({ message: "q is required" })
+    .trim()
+    .min(2, { message: "q must be at least 2 characters" })
+    .max(100, { message: "q must be at most 100 characters" }),
+  ...paginationQueryShape,
+});
+
 const newPostsCountQuerySchema = z.object({
   since: z
     .string({ message: "since is required" })
@@ -169,6 +178,7 @@ export {
   listPostsQuerySchema,
   savedPostsQuerySchema,
   moderationQueueQuerySchema,
+  searchPostsQuerySchema,
   newPostsCountQuerySchema,
   communityRailLimitQuerySchema,
   postIdParamSchema,

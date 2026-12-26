@@ -7,6 +7,7 @@ import permiso from "../middleware/permisos.middleware";
 import {
   communityPostLimiter,
   communityWriteLimiter,
+  communitySearchLimiter,
 } from "../middleware/rateLimit.middleware";
 import validate from "../middleware/validate.middleware";
 import {
@@ -49,6 +50,16 @@ router.post(
 // Must be registered before "/posts/:id" so the numeric param validation
 // does not capture "new-count" and 400 the request.
 router.get("/posts/new-count", auth, communityCtrl.getNewPostsCount);
+
+// Same ordering rule as "new-count": "search" must not be captured by
+// "/posts/:id". Public read with optional auth; the limiter guards the
+// unbounded LIKE scan behind it.
+router.get(
+  "/posts/search",
+  auth,
+  communitySearchLimiter,
+  communityCtrl.searchPosts
+);
 
 // Admin moderation endpoints. They are deliberately registered before every
 // parameterized post route. Hide/unhide are POST actions (not PATCHes of a

@@ -5,6 +5,7 @@ import {
   listPostsQuerySchema,
   savedPostsQuerySchema,
   newPostsCountQuerySchema,
+  searchPostsQuerySchema,
   communityRailLimitQuerySchema,
 } from "../schemas/community.schema";
 import asyncHandler from "../utils/asyncHandler";
@@ -41,6 +42,25 @@ const listSavedPosts = asyncHandler(async (req: Request, res: Response) => {
     page: parsed.data.page ?? 1,
     limit: parsed.data.limit ?? 20,
     userId: req.user.id,
+  });
+  res.json(result);
+});
+
+// Same getter-only req.query limitation as listPosts: validate here.
+// Search reuses the feed listing (same DTO, same pagination envelope) with
+// the query filter applied; results come back newest-first.
+const searchPosts = asyncHandler(async (req: Request, res: Response) => {
+  const parsed = searchPostsQuerySchema.safeParse(req.query);
+  if (!parsed.success) {
+    const message = parsed.error.issues.map((issue) => issue.message).join(" ");
+    throw new AppError(message, 400, { issues: parsed.error.issues });
+  }
+
+  const result = await CommunityService.listPosts({
+    page: parsed.data.page ?? 1,
+    limit: parsed.data.limit ?? 20,
+    viewerId: req.user ? req.user.id : null,
+    query: parsed.data.q,
   });
   res.json(result);
 });
@@ -203,6 +223,7 @@ export = {
   listPosts,
   listSavedPosts,
   getNewPostsCount,
+  searchPosts,
   listRecentRedemptions,
   listWeeklyTopEarners,
   createPost,
