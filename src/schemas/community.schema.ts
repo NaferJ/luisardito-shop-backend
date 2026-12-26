@@ -99,6 +99,18 @@ const updateCommentSchema = z.object({
   body: commentBodySchema,
 });
 
+const reportSchema = z.object({
+  reason: z.enum(["spam", "harassment", "nsfw", "other"], {
+    message: "reason must be spam, harassment, nsfw, or other",
+  }),
+  note: z
+    .string()
+    .trim()
+    .min(1, { message: "note must not be empty" })
+    .max(500, { message: "note must be at most 500 characters" })
+    .optional(),
+});
+
 const paginationQueryShape = {
   page: z.coerce.number().int().min(1).optional(),
   limit: z.coerce.number().int().min(1).max(50).optional(),
@@ -110,6 +122,7 @@ const listPostsQuerySchema = z.object({
 });
 
 const savedPostsQuerySchema = z.object(paginationQueryShape);
+const moderationQueueQuerySchema = z.object(paginationQueryShape);
 
 const newPostsCountQuerySchema = z.object({
   since: z
@@ -130,13 +143,17 @@ const postIdParamSchema = z.object({
     .positive({ message: "id must be a positive integer" }),
 });
 
-const hideSchema = z.object({
-  reason: z
-    .string()
-    .trim()
-    .max(255, { message: "reason must be at most 255 characters" })
-    .optional(),
-});
+const hideSchema = z
+  .object({
+    reason: z
+      .string()
+      .trim()
+      .min(1, { message: "reason must not be empty" })
+      .max(255, { message: "reason must be at most 255 characters" })
+      .optional(),
+  })
+  // The moderation hide actions may be sent with no JSON body at all.
+  .default({});
 
 const pinSchema = z.object({
   pinned: z.boolean({ message: "pinned must be a boolean" }),
@@ -148,8 +165,10 @@ export {
   createCommentSchema,
   votePollSchema,
   updateCommentSchema,
+  reportSchema,
   listPostsQuerySchema,
   savedPostsQuerySchema,
+  moderationQueueQuerySchema,
   newPostsCountQuerySchema,
   communityRailLimitQuerySchema,
   postIdParamSchema,

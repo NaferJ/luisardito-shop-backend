@@ -55,6 +55,11 @@ jest.mock("../../src/services/notificacion.service", () => ({
   crear: jest.fn(),
 }));
 
+jest.mock("../../src/services/communityModerationScan.service", () => ({
+  scanCreatedPost: jest.fn(),
+  scanCreatedComment: jest.fn(),
+}));
+
 jest.mock("../../src/utils/logger", () => ({
   info: jest.fn(),
   warn: jest.fn(),
@@ -73,6 +78,7 @@ const {
   Permiso,
 } = require("../../src/models");
 const NotificacionService = require("../../src/services/notificacion.service");
+const ScanService = require("../../src/services/communityModerationScan.service");
 const service = require("../../src/services/community.service");
 const { sequelize } = require("../../src/models/database");
 const AppError = require("../../src/utils/AppError");
@@ -806,6 +812,11 @@ describe("community.service", () => {
         total_votes: null,
         viewer_vote: null,
       });
+      expect(ScanService.scanCreatedPost).toHaveBeenCalledWith(
+        1,
+        null,
+        "Which reward first?"
+      );
     });
 
     test("a plain post is created without opening a transaction", async () => {
@@ -817,6 +828,24 @@ describe("community.service", () => {
       expect(sequelize.transaction).not.toHaveBeenCalled();
       expect(CommunityPoll.create).not.toHaveBeenCalled();
       expect(CommunityPollOption.bulkCreate).not.toHaveBeenCalled();
+    });
+
+    test("starts the post scan without letting it block the create response", async () => {
+      CommunityPost.create.mockResolvedValue({ id: 1 });
+      mockFetchPostDTO(makePost());
+      ScanService.scanCreatedPost.mockReturnValue(new Promise(() => {}));
+
+      const result = await service.createPost(9, {
+        title: "A title",
+        body: "scan me",
+      });
+
+      expect(result.id).toBe(1);
+      expect(ScanService.scanCreatedPost).toHaveBeenCalledWith(
+        1,
+        "A title",
+        "scan me"
+      );
     });
   });
 
@@ -1027,6 +1056,16 @@ describe("community.service", () => {
       });
     });
 
+    test("pending_review post -> 404 for anonymous viewer", async () => {
+      CommunityPost.findByPk.mockResolvedValue(
+        makePost({ status: "pending_review" })
+      );
+      await expect(service.getPost(1, null)).rejects.toMatchObject({
+        statusCode: 404,
+        message: "Post not found",
+      });
+    });
+
     test("hidden post -> 200 for the author", async () => {
       const post = makePost({ status: "hidden", usuario_id: 2 });
       CommunityPost.findByPk.mockResolvedValue(post);
@@ -1056,6 +1095,17 @@ describe("community.service", () => {
 
     test("hidden post -> 404 for a stranger", async () => {
       CommunityPost.findByPk.mockResolvedValue(makePost({ status: "hidden" }));
+      Permiso.findAll.mockResolvedValue([]);
+
+      await expect(
+        service.getPost(1, makeUser({ id: 3, rol_id: 1 }), "1.2.3.4")
+      ).rejects.toMatchObject({ statusCode: 404 });
+    });
+
+    test("pending_review post -> 404 for a stranger", async () => {
+      CommunityPost.findByPk.mockResolvedValue(
+        makePost({ status: "pending_review" })
+      );
       Permiso.findAll.mockResolvedValue([]);
 
       await expect(
@@ -1158,6 +1208,18 @@ describe("community.service", () => {
       expect(CommunitySave.findAll).toHaveBeenCalledTimes(2);
       expect(result.save_count).toBe(6);
       expect(result.viewer_saved).toBe(true);
+    });
+
+    test("detail comment loading asks only for visible or hidden rows, never pending_review", async () => {
+      CommunityPost.findByPk.mockResolvedValue(makePost());
+      CommunityComment.findAll.mockResolvedValue([]);
+      CommunityLike.findAll.mockResolvedValue([]);
+
+      await service.getPost(1, null, "5.6.7.8");
+
+      const commentQuery = CommunityComment.findAll.mock.calls[0][0];
+      expect(commentQuery.where).toMatchObject({ post_id: 1 });
+      expect(commentQuery.where.status[Op.in]).toEqual(["visible", "hidden"]);
     });
 
     test("comments come back as a nested tree; hidden leaves are pruned", async () => {
@@ -1267,6 +1329,24 @@ describe("community.service", () => {
       const result = await service.createComment(1, makeUser({ id: 2 }), "hi");
 
       expect(result.id).toBe(5);
+    });
+
+    test("starts the comment scan without letting it block the create response", async () => {
+      CommunityPost.findByPk.mockResolvedValue(makePost({ usuario_id: 2 }));
+      CommunityComment.create.mockResolvedValue(makeComment({ id: 5 }));
+      ScanService.scanCreatedComment.mockReturnValue(new Promise(() => {}));
+
+      const result = await service.createComment(
+        1,
+        makeUser({ id: 2 }),
+        "scan this comment"
+      );
+
+      expect(result.id).toBe(5);
+      expect(ScanService.scanCreatedComment).toHaveBeenCalledWith(
+        5,
+        "scan this comment"
+      );
     });
 
     test("missing or hidden post -> 404", async () => {
