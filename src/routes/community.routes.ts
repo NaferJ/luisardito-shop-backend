@@ -20,6 +20,11 @@ import {
 
 const router = Router();
 
+// Right-rail reads: public with optional auth. They are registered before the
+// post routes so no future "/:id"-style parameter route can capture them.
+router.get("/recent-redemptions", auth, communityCtrl.listRecentRedemptions);
+router.get("/weekly-top-earners", auth, communityCtrl.listWeeklyTopEarners);
+
 // Feed: public read, optional auth (req.user may be null). The sort/page/limit
 // query is validated inside the controller because Express 5 makes req.query
 // getter-only and the shared validate middleware cannot reassign it.

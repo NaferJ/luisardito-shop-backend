@@ -40,6 +40,10 @@ jest.mock("../../src/models", () => ({
   UserWatchtime: {},
 }));
 
+jest.mock("../../src/services/pointsLedger.service", () => ({
+  sumWeeklyEarnedPoints: jest.fn(),
+}));
+
 jest.mock("../../src/utils/logger", () => ({
   info: jest.fn(),
   error: jest.fn(),
@@ -52,6 +56,7 @@ const Usuario = require("../../src/models/usuario.model");
 const LeaderboardSnapshot = require("../../src/models/leaderboardSnapshot.model");
 const KickUserTracking = require("../../src/models/kickUserTracking.model");
 const DiscordUserLink = require("../../src/models/discordUserLink.model");
+const PointsLedgerService = require("../../src/services/pointsLedger.service");
 const logger = require("../../src/utils/logger");
 
 const FIXED_NOW = new Date("2025-01-15T12:00:00.000Z");
@@ -535,6 +540,17 @@ describe("LeaderboardService - getLeaderboard characterization", () => {
       expect(result.meta.limit).toBe(100);
       expect(result.meta.offset).toBe(0);
       expect(result.meta.total).toBe(3);
+    });
+  });
+
+  describe("getWeeklyEarnedPoints", () => {
+    test("delegates to the shared positive-ledger weekly sum", async () => {
+      PointsLedgerService.sumWeeklyEarnedPoints.mockResolvedValue(64);
+
+      const result = await leaderboardService.getWeeklyEarnedPoints(9);
+
+      expect(PointsLedgerService.sumWeeklyEarnedPoints).toHaveBeenCalledWith(9);
+      expect(result).toBe(64);
     });
   });
 
