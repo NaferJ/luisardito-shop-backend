@@ -22,6 +22,12 @@ const toBool = (val: string | undefined, def = false): boolean => {
   return /^(1|true|yes|on)$/i.test(String(val).trim());
 };
 
+const toPositiveInt = (val: string | undefined, def: number): number => {
+  if (val === undefined) return def;
+  const parsed = Number.parseInt(val, 10);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : def;
+};
+
 interface DbConfig {
   host: string | undefined;
   port: number;
@@ -99,6 +105,15 @@ interface DiscordConfig {
   redirectUri: string;
 }
 
+interface OpenAIConfig {
+  apiKey: string | undefined;
+  moderationModel: string;
+}
+
+interface CommunityModerationConfig {
+  reportThreshold: number;
+}
+
 interface AppConfig {
   db: DbConfig;
   jwtSecret: string | undefined;
@@ -111,6 +126,8 @@ interface AppConfig {
   discord: DiscordConfig;
   backup: BackupConfig;
   monitoring: MonitoringConfig;
+  openai: OpenAIConfig;
+  communityModeration: CommunityModerationConfig;
 }
 
 const config: AppConfig = {
@@ -198,6 +215,17 @@ const config: AppConfig = {
       backupUrl: process.env.HEALTHCHECKS_BACKUP_URL,
       heartbeatUrl: process.env.HEALTHCHECKS_HEARTBEAT_URL,
     },
+  },
+  openai: {
+    apiKey: process.env.OPENAI_API_KEY || undefined,
+    moderationModel:
+      process.env.OPENAI_MODERATION_MODEL || "omni-moderation-latest",
+  },
+  communityModeration: {
+    reportThreshold: toPositiveInt(
+      process.env.COMMUNITY_MODERATION_REPORT_THRESHOLD,
+      3
+    ),
   },
 };
 

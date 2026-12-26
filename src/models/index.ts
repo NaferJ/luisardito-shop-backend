@@ -34,6 +34,8 @@ import CommunitySave from "./communitySave.model";
 import CommunityPoll from "./communityPoll.model";
 import CommunityPollOption from "./communityPollOption.model";
 import CommunityPollVote from "./communityPollVote.model";
+import CommunityReport from "./communityReport.model";
+import CommunityModerationAction from "./communityModerationAction.model";
 
 // DEFINE ASSOCIATIONS
 // Association between Permiso and RolPermiso (needed for the include in the middleware)
@@ -200,6 +202,67 @@ CommunityPollVote.belongsTo(Usuario, {
 });
 Usuario.hasMany(CommunityPollVote, { foreignKey: "usuario_id" });
 
+// Community moderation reports and audit actions. Exactly one of post_id and
+// comment_id is populated; the migration enforces that invariant with CHECK
+// constraints because Sequelize associations cannot express it.
+CommunityReport.belongsTo(CommunityPost, {
+  foreignKey: "post_id",
+  as: "post",
+});
+CommunityReport.belongsTo(CommunityComment, {
+  foreignKey: "comment_id",
+  as: "comment",
+});
+CommunityReport.belongsTo(Usuario, {
+  foreignKey: "reporter_id",
+  as: "reporter",
+});
+CommunityReport.belongsTo(Usuario, {
+  foreignKey: "resolved_by",
+  as: "resolver",
+});
+CommunityPost.hasMany(CommunityReport, {
+  foreignKey: "post_id",
+  as: "reports",
+});
+CommunityComment.hasMany(CommunityReport, {
+  foreignKey: "comment_id",
+  as: "reports",
+});
+Usuario.hasMany(CommunityReport, {
+  foreignKey: "reporter_id",
+  as: "filedCommunityReports",
+});
+Usuario.hasMany(CommunityReport, {
+  foreignKey: "resolved_by",
+  as: "resolvedCommunityReports",
+});
+
+CommunityModerationAction.belongsTo(CommunityPost, {
+  foreignKey: "post_id",
+  as: "post",
+});
+CommunityModerationAction.belongsTo(CommunityComment, {
+  foreignKey: "comment_id",
+  as: "comment",
+});
+CommunityModerationAction.belongsTo(Usuario, {
+  foreignKey: "moderator_id",
+  as: "moderator",
+});
+CommunityPost.hasMany(CommunityModerationAction, {
+  foreignKey: "post_id",
+  as: "moderationActions",
+});
+CommunityComment.hasMany(CommunityModerationAction, {
+  foreignKey: "comment_id",
+  as: "moderationActions",
+});
+Usuario.hasMany(CommunityModerationAction, {
+  foreignKey: "moderator_id",
+  as: "communityModerationActions",
+});
+
 // Export sequelize and all models
 export {
   sequelize,
@@ -235,6 +298,8 @@ export {
   CommunityPoll,
   CommunityPollOption,
   CommunityPollVote,
+  CommunityReport,
+  CommunityModerationAction,
 };
 
 // Default export for compatibility with `import models from "../models"`
@@ -272,4 +337,6 @@ export default {
   CommunityPoll,
   CommunityPollOption,
   CommunityPollVote,
+  CommunityReport,
+  CommunityModerationAction,
 };

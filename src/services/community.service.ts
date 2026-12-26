@@ -11,7 +11,6 @@ import {
   CommunityPollVote,
   Usuario,
   Producto,
-  Rol,
   Permiso,
   RolPermiso,
 } from "../models";
@@ -25,41 +24,19 @@ import type {
 } from "../types/community.types";
 import { getRedisClient } from "../config/redis.config";
 import NotificacionService from "./notificacion.service";
+import CommunityModerationScanService from "./communityModerationScan.service";
 import AppError from "../utils/AppError";
 import logger from "../utils/logger";
 import toErrorMessage from "../utils/toErrorMessage";
+import {
+  AUTHOR_INCLUDE,
+  PRODUCT_INCLUDE,
+  POST_LIKE_COUNT_SQL,
+  POST_COMMENT_COUNT_SQL,
+  COMMENT_LIKE_COUNT_SQL,
+} from "./communityRead.constants";
 
 const VIEW_DEDUP_TTL_SECONDS = 86400;
-
-const AUTHOR_INCLUDE = {
-  model: Usuario,
-  as: "author",
-  attributes: ["id", "nickname", "kick_data"],
-  include: [{ model: Rol, attributes: ["nombre"] }],
-};
-
-// Left join: system posts keep working when the product row is deleted.
-const PRODUCT_INCLUDE = {
-  model: Producto,
-  as: "product",
-  attributes: [
-    "id",
-    "slug",
-    "nombre",
-    "imagen_url",
-    "precio",
-    "stock",
-    "estado",
-  ],
-  required: false,
-};
-
-const POST_LIKE_COUNT_SQL =
-  "(SELECT COUNT(*) FROM community_likes WHERE community_likes.target_type = 'post' AND community_likes.target_id = CommunityPost.id)";
-const POST_COMMENT_COUNT_SQL =
-  "(SELECT COUNT(*) FROM community_comments WHERE community_comments.post_id = CommunityPost.id AND community_comments.status = 'visible')";
-const COMMENT_LIKE_COUNT_SQL =
-  "(SELECT COUNT(*) FROM community_likes WHERE community_likes.target_type = 'comment' AND community_likes.target_id = CommunityComment.id)";
 
 // HN-style hot ranking: score decays with post age
 const HOT_SCORE_SQL = `${POST_LIKE_COUNT_SQL} / POW(TIMESTAMPDIFF(HOUR, CommunityPost.creado, NOW()) + 2, 1.8)`;
@@ -937,8 +914,6 @@ async function createPost(
   userId: number,
   data: CreatePostData
 ): Promise<PostDTO> {
-  // Moderation scan (pending_review) is handled by a later feature (#89);
-  // posts are created as visible for now.
   const postValues = {
     usuario_id: userId,
     title: data.title ?? null,
@@ -947,37 +922,47 @@ async function createPost(
     status: "visible" as const,
   };
 
+  let postId: number;
   if (!data.poll) {
     const post = await CommunityPost.create(postValues);
-    return fetchPostDTO(post.id, userId);
+    postId = post.id;
+  } else {
+    const pollInput = data.poll;
+    // The post, poll, and options are one logical write: a partial poll post
+    // must never be visible if any insert fails.
+    postId = await sequelize.transaction(async (transaction) => {
+      const post = await CommunityPost.create(postValues, { transaction });
+      const endsAt = new Date(
+        Date.now() + pollInput.duration_hours * 60 * 60 * 1000
+      );
+      const poll = await CommunityPoll.create(
+        {
+          post_id: post.id,
+          ends_at: endsAt,
+        },
+        { transaction }
+      );
+      await CommunityPollOption.bulkCreate(
+        pollInput.options.map((label, index) => ({
+          poll_id: poll.id,
+          label,
+          position: index + 1,
+        })),
+        { transaction }
+      );
+      return post.id;
+    });
   }
 
-  // The post, poll, and options are one logical write: a partial poll post
-  // must never be visible if any insert fails.
-  const postId = await sequelize.transaction(async (transaction) => {
-    const post = await CommunityPost.create(postValues, { transaction });
-    const endsAt = new Date(
-      Date.now() + data.poll.duration_hours * 60 * 60 * 1000
-    );
-    const poll = await CommunityPoll.create(
-      {
-        post_id: post.id,
-        ends_at: endsAt,
-      },
-      { transaction }
-    );
-    await CommunityPollOption.bulkCreate(
-      data.poll.options.map((label, index) => ({
-        poll_id: poll.id,
-        label,
-        position: index + 1,
-      })),
-      { transaction }
-    );
-    return post.id;
-  });
-
-  return fetchPostDTO(postId, userId);
+  // Build the response before starting moderation work. The scan is
+  // deliberately fire-and-forget so OpenAI latency can never block posting.
+  const dto = await fetchPostDTO(postId, userId);
+  void CommunityModerationScanService.scanCreatedPost(
+    postId,
+    data.title ?? null,
+    data.body
+  );
+  return dto;
 }
 
 async function votePoll(
@@ -1117,10 +1102,14 @@ async function createComment(
     }
   }
 
-  return {
+  const dto = {
     ...toCommentDTO(comment, new Set<number>()),
     author: toAuthorDTO(user),
   };
+  // The row and notification work are already done; scan in the background
+  // so a moderation outage or slow OpenAI response cannot block commenting.
+  void CommunityModerationScanService.scanCreatedComment(comment.id, body);
+  return dto;
 }
 
 async function toggleLike(
@@ -1422,6 +1411,18 @@ const CommunityService = {
   setPinned,
   setCommentPinned,
   userHasPermission,
+  // Backend-internal read/serialization helpers shared with the admin
+  // moderation service. They are not exposed as HTTP routes.
+  fetchPostDTO,
+  fetchCommentDTO,
+  fetchLikedTargets,
+  fetchSavedPostIds,
+  fetchSaveCountsByPost,
+  fetchTopCommentsByPost,
+  fetchPollsByPost,
+  fetchPollVoteState,
+  toPostDTO,
+  toCommentDTO,
 };
 
 export = CommunityService;

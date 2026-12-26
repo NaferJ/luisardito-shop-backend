@@ -20,6 +20,11 @@ export type CommunityPostKind = "user" | "redemption" | "restock";
 
 export type CommunityFeedSort = "new" | "top" | "hot";
 
+export type CommunityReportReason = "spam" | "harassment" | "nsfw" | "other";
+export type CommunityReportStatus = "open" | "resolved";
+export type CommunityModerationActionType = "hide" | "unhide";
+export type CommunityModerationTargetType = "post" | "comment";
+
 export interface CommunityPollInput {
   options: string[];
   duration_hours: number;
