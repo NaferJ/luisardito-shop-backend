@@ -581,6 +581,38 @@ async function fetchTopCommentsByPost(
 
 // Full post DTO via a fresh fetch: used after create/update so the response
 // always carries real like_count, comment_count, top_comment and viewer_liked.
+// Shared batched serialization for any page (or single row) of post query
+// results: likes, saves, top comments and polls are all fetched in a
+// constant number of queries no matter how many rows are passed in.
+async function serializePostRows(
+  rows: CommunityPost[],
+  viewerId: number | null
+): Promise<PostDTO[]> {
+  const postIds = rows.map((row) => row.id);
+  const [likedIds, savedIds, saveCounts, topComments, pollsByPost] =
+    await Promise.all([
+      fetchLikedTargets(viewerId, "post", postIds),
+      fetchSavedPostIds(viewerId, postIds),
+      fetchSaveCountsByPost(postIds),
+      fetchTopCommentsByPost(postIds),
+      fetchPollsByPost(postIds),
+    ]);
+  const pollVoteState = await fetchPollVoteState(viewerId, [
+    ...pollsByPost.values(),
+  ]);
+
+  return rows.map((row) =>
+    toPostDTO(row, {
+      viewerLiked: likedIds.has(row.id),
+      viewerSaved: savedIds.has(row.id),
+      saveCount: saveCounts.get(row.id) ?? 0,
+      topComment: topComments.get(row.id) ?? null,
+      poll: pollsByPost.get(row.id) ?? null,
+      pollVoteState,
+    })
+  );
+}
+
 async function fetchPostDTO(
   postId: number,
   viewerId: number | null
@@ -598,25 +630,8 @@ async function fetchPostDTO(
     throw new AppError("Post not found", 404);
   }
 
-  const [likedIds, savedIds, saveCounts, topComments, pollsByPost] =
-    await Promise.all([
-      fetchLikedTargets(viewerId, "post", [post.id]),
-      fetchSavedPostIds(viewerId, [post.id]),
-      fetchSaveCountsByPost([post.id]),
-      fetchTopCommentsByPost([post.id]),
-      fetchPollsByPost([post.id]),
-    ]);
-  const poll = pollsByPost.get(post.id) ?? null;
-  const pollVoteState = await fetchPollVoteState(viewerId, poll ? [poll] : []);
-
-  return toPostDTO(post, {
-    viewerLiked: likedIds.has(post.id),
-    viewerSaved: savedIds.has(post.id),
-    saveCount: saveCounts.get(post.id) ?? 0,
-    topComment: topComments.get(post.id) ?? null,
-    poll,
-    pollVoteState,
-  });
+  const [dto] = await serializePostRows([post], viewerId);
+  return dto;
 }
 
 // Redis-deduped view counter. Any Redis failure is logged and skipped so a
@@ -682,29 +697,7 @@ async function listPosts(
     }),
   ]);
 
-  const postIds = rows.map((row) => row.id);
-  const [likedIds, savedIds, saveCounts, topComments, pollsByPost] =
-    await Promise.all([
-      fetchLikedTargets(viewerId, "post", postIds),
-      fetchSavedPostIds(viewerId, postIds),
-      fetchSaveCountsByPost(postIds),
-      fetchTopCommentsByPost(postIds),
-      fetchPollsByPost(postIds),
-    ]);
-  const pollVoteState = await fetchPollVoteState(viewerId, [
-    ...pollsByPost.values(),
-  ]);
-
-  const posts = rows.map((row) =>
-    toPostDTO(row, {
-      viewerLiked: likedIds.has(row.id),
-      viewerSaved: savedIds.has(row.id),
-      saveCount: saveCounts.get(row.id) ?? 0,
-      topComment: topComments.get(row.id) ?? null,
-      poll: pollsByPost.get(row.id) ?? null,
-      pollVoteState,
-    })
-  );
+  const posts = await serializePostRows(rows, viewerId);
 
   return {
     posts,
@@ -780,28 +773,7 @@ async function listSavedPosts(
     const row = rowsById.get(save.post_id);
     return row ? [row] : [];
   });
-  const [likedIds, savedIds, saveCounts, topComments, pollsByPost] =
-    await Promise.all([
-      fetchLikedTargets(userId, "post", postIds),
-      fetchSavedPostIds(userId, postIds),
-      fetchSaveCountsByPost(postIds),
-      fetchTopCommentsByPost(postIds),
-      fetchPollsByPost(postIds),
-    ]);
-  const pollVoteState = await fetchPollVoteState(userId, [
-    ...pollsByPost.values(),
-  ]);
-
-  const posts = rows.map((row) =>
-    toPostDTO(row, {
-      viewerLiked: likedIds.has(row.id),
-      viewerSaved: savedIds.has(row.id),
-      saveCount: saveCounts.get(row.id) ?? 0,
-      topComment: topComments.get(row.id) ?? null,
-      poll: pollsByPost.get(row.id) ?? null,
-      pollVoteState,
-    })
-  );
+  const posts = await serializePostRows(rows, userId);
 
   return {
     posts,
@@ -1112,6 +1084,33 @@ async function createComment(
   return dto;
 }
 
+// Delete-first membership toggle shared by likes and saves: each request
+// applies exactly one atomic change, so concurrent toggles behave as if they
+// ran one after another. A UniqueConstraintError on create means a concurrent
+// toggle inserted first, and this request then undoes it.
+async function toggleMembership(options: {
+  destroy: () => Promise<number>;
+  create: () => Promise<unknown>;
+  count: () => Promise<number>;
+}): Promise<{ active: boolean; total: number }> {
+  let active: boolean;
+  const removed = await options.destroy();
+  if (removed > 0) {
+    active = false;
+  } else {
+    try {
+      await options.create();
+      active = true;
+    } catch (error) {
+      if (!(error instanceof UniqueConstraintError)) throw error;
+      await options.destroy();
+      active = false;
+    }
+  }
+  const total = await options.count();
+  return { active, total };
+}
+
 async function toggleLike(
   userId: number,
   targetType: CommunityLikeTarget,
@@ -1140,26 +1139,13 @@ async function toggleLike(
     target_id: targetId,
   };
 
-  // Delete-first toggle: each request applies exactly one atomic change, so
-  // concurrent toggles behave as if they ran one after another.
-  let liked: boolean;
-  const removed = await CommunityLike.destroy({ where: likeWhere });
-  if (removed > 0) {
-    liked = false;
-  } else {
-    try {
-      await CommunityLike.create(likeWhere);
-      liked = true;
-    } catch (error) {
-      // A concurrent toggle inserted the like first; this toggle undoes it.
-      if (!(error instanceof UniqueConstraintError)) throw error;
-      await CommunityLike.destroy({ where: likeWhere });
-      liked = false;
-    }
-  }
-
-  const like_count = await CommunityLike.count({
-    where: { target_type: targetType, target_id: targetId },
+  const { active: liked, total: like_count } = await toggleMembership({
+    destroy: () => CommunityLike.destroy({ where: likeWhere }),
+    create: () => CommunityLike.create(likeWhere),
+    count: () =>
+      CommunityLike.count({
+        where: { target_type: targetType, target_id: targetId },
+      }),
   });
 
   return { liked, like_count };
@@ -1179,26 +1165,10 @@ async function toggleSave(
     usuario_id: userId,
   };
 
-  // Delete-first toggle: each request applies exactly one atomic change, so
-  // concurrent toggles behave as if they ran one after another.
-  let saved: boolean;
-  const removed = await CommunitySave.destroy({ where: saveWhere });
-  if (removed > 0) {
-    saved = false;
-  } else {
-    try {
-      await CommunitySave.create(saveWhere);
-      saved = true;
-    } catch (error) {
-      // A concurrent toggle inserted the save first; this toggle undoes it.
-      if (!(error instanceof UniqueConstraintError)) throw error;
-      await CommunitySave.destroy({ where: saveWhere });
-      saved = false;
-    }
-  }
-
-  const save_count = await CommunitySave.count({
-    where: { post_id: postId },
+  const { active: saved, total: save_count } = await toggleMembership({
+    destroy: () => CommunitySave.destroy({ where: saveWhere }),
+    create: () => CommunitySave.create(saveWhere),
+    count: () => CommunitySave.count({ where: { post_id: postId } }),
   });
 
   return { saved, save_count };
